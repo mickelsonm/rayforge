@@ -1538,7 +1538,8 @@ class FileCmd:
             except Exception as e:
                 logger.error("RD export to %s failed", file_path, exc_info=e)
                 self._editor.notification_requested.send(
-                    self, message=_("RD export failed: {error}").format(error=e)
+                    self,
+                    message=_("RD export failed: {error}").format(error=e),
                 )
 
         self.assemble_job_in_background(when_done=on_assembly_done)

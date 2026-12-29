@@ -22,12 +22,14 @@ end_job()
 def test_export_has_complete_job_and_driver_checksum():
     exported = export_rd(TRANSCRIPT, True)
     assert exported[:10] == b"RDWORKV\x00\x00\x00"
-    raw = RpaSwizzler(magic=0x88).unswizzle(exported[10:])
+    raw = RpaSwizzler(magic=0x88).unswizzle(bytearray(exported[10:]))
     assert raw[-8:-6] == b"\xe5\x05"
     assert raw[-1] == 0xD7
 
     script = GlueScript()
-    script.stage_gluescript(TRANSCRIPT.splitlines())
+    lines: list[str] = []
+    lines.extend(TRANSCRIPT.splitlines())
+    script.stage_gluescript(lines)
     parser = ScriptParser()
     encoder = RdEncoder()
     checksum = 0

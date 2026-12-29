@@ -73,7 +73,8 @@ async def _disconnect(
         if upload_guard.has_connection(driver):
             raise RuntimeError(
                 _(
-                    "The connection could not be safely stopped; restart Rayforge."
+                    "The connection could not be safely stopped; "
+                    "restart Rayforge."
                 )
             )
     except Exception as exc:
@@ -312,7 +313,8 @@ async def _upload(
         raise
     else:
         message = _(
-            "RD upload finished. Check the controller before starting the file."
+            "RD upload finished. Check the controller before starting "
+            "the file."
         )
         if canceled:
             message = _(

@@ -135,7 +135,7 @@ class RpaDirectDriver:
             upload(filename, data)
             safe = True
         except Exception:
-            safe = not driver.upload_recovery_required
+            safe = getattr(driver, "upload_recovery_required", True) is False
             raise
         finally:
             upload_guard.finish(owner, safe)

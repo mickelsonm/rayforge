@@ -57,5 +57,5 @@ def export_rd(transcript: str, power_scaling_enabled: bool) -> bytes:
     if end_index is None:
         raise ValueError(_("Ruida job is missing its checksum"))
     encoded[end_index][-5:] = encoder.encode_uint35(checksum)
-    raw_job = b"".join(encoded)
+    raw_job = bytearray().join(encoded)
     return b"RDWORKV\x00\x00\x00" + RpaSwizzler(magic=0x88).swizzle(raw_job)

@@ -60,7 +60,9 @@ logger = logging.getLogger(__name__)
 def test_rd_export_requires_experimental_warning_confirmation():
     window = MagicMock()
     window.doc_editor.file_path = None
-    window._run_sanity_check_and_proceed.side_effect = lambda proceed: proceed()
+    window._run_sanity_check_and_proceed.side_effect = lambda proceed: (
+        proceed()
+    )
     with (
         patch.object(mainwindow_module.Adw, "AlertDialog") as dialog_class,
         patch.object(
