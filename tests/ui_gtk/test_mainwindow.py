@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 from pathlib import Path
-from unittest.mock import PropertyMock
+from unittest.mock import MagicMock, PropertyMock, patch
 
 import pytest
 
@@ -54,6 +54,28 @@ from rayforge.ui_gtk.doceditor.property_providers.workflow import (
 from rayforge.ui_gtk.mainwindow import MainWindow
 
 logger = logging.getLogger(__name__)
+
+
+@pytest.mark.ui
+def test_rd_export_requires_experimental_warning_confirmation():
+    window = MagicMock()
+    window.doc_editor.file_path = None
+    window._run_sanity_check_and_proceed.side_effect = lambda proceed: proceed()
+    with (
+        patch.object(mainwindow_module.Adw, "AlertDialog") as dialog_class,
+        patch.object(
+            mainwindow_module.file_dialogs, "show_export_rd_dialog"
+        ) as show_export,
+    ):
+        MainWindow.on_export_rd_clicked(window, None)
+        dialog = dialog_class.return_value
+        on_response = dialog.connect.call_args.args[1]
+        on_response(dialog, "cancel")
+        show_export.assert_not_called()
+        on_response(dialog, "export")
+        show_export.assert_called_once_with(
+            window, window._on_export_rd_response, None
+        )
 
 
 def _find_entry(widget):

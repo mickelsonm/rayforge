@@ -63,6 +63,12 @@ from .machine.profile_review_dialog import (
     ProfileReviewDialog,
     SchemaReviewDialog,
 )
+from .machine.ruida_upload import (
+    reconnect_ruida,
+    show_disconnect_dialog,
+    show_recovery_dialog,
+    show_upload_dialog,
+)
 from .machine.settings_dialog import MachineSettingsDialog
 from .machine.unified_wizard import UnifiedWizard
 from .main_menu import MainMenu
@@ -2236,6 +2242,7 @@ class MainWindow(Adw.ApplicationWindow):
 
         if not active_machine:
             am.get_action("export").set_enabled(False)
+            am.get_action("export-rd").set_enabled(False)
             am.get_action("machine-settings").set_enabled(False)
             am.get_action("machine-home").set_enabled(False)
             am.get_action("machine-frame").set_enabled(False)
@@ -2268,6 +2275,9 @@ class MainWindow(Adw.ApplicationWindow):
                 and not self.doc_editor.pipeline.is_data_stale
             )
             am.get_action("export").set_enabled(can_export)
+            am.get_action("export-rd").set_enabled(
+                can_export and active_machine.driver_name == "RuidaRPAAdapter"
+            )
             export_tooltip = _("Generate G-code")
             if task_mgr.has_tasks():
                 export_tooltip = _(
@@ -2700,6 +2710,56 @@ class MainWindow(Adw.ApplicationWindow):
 
         self._run_sanity_check_and_proceed(_proceed)
 
+    def on_export_rd_clicked(self, action, param=None):
+        def _proceed():
+            warning = Adw.AlertDialog(
+                heading=_("Experimental Ruida export"),
+                body=_(
+                    "This RD export has not been verified on a controller. "
+                    "Check the job and machine settings, and follow the "
+                    "laser manufacturer's safety instructions. Exporting "
+                    "does not upload the file or fix frame-size errors."
+                ),
+            )
+            warning.add_response("cancel", _("Cancel"))
+            warning.add_response("export", _("Export"))
+            warning.set_default_response("cancel")
+            warning.set_close_response("cancel")
+
+            def on_response(dialog, response):
+                if response != "export":
+                    return
+                initial_name = None
+                if self.doc_editor.file_path:
+                    initial_name = f"{self.doc_editor.file_path.stem}.rd"
+                file_dialogs.show_export_rd_dialog(
+                    self, self._on_export_rd_response, initial_name
+                )
+
+            warning.connect("response", on_response)
+            warning.present(self)
+
+        self._run_sanity_check_and_proceed(_proceed)
+
+    def _on_export_rd_response(self, dialog, result, user_data):
+        try:
+            file = dialog.save_finish(result)
+            if not file:
+                return
+            path = file.get_path()
+            if not path:
+                raise ValueError(_("The selected file is not a local path"))
+            self.doc_editor.file.export_rd_to_path(Path(path))
+        except GLib.Error as e:
+            if report_dialog_error("Saving Ruida RD", e):
+                self._on_editor_notification(
+                    self, _("Error saving file: {msg}").format(msg=e.message)
+                )
+        except ValueError as e:
+            self._on_editor_notification(
+                self, _("RD export failed: {error}").format(error=e)
+            )
+
     def on_export_document_clicked(self, action, param=None):
         initial_name = "document.svg"
         if self.doc_editor.file_path:
@@ -2890,6 +2950,18 @@ class MainWindow(Adw.ApplicationWindow):
                 _proceed()
 
         self._run_sanity_check_and_proceed(_confirm_pointer_alignment)
+
+    def on_upload_rd_clicked(self, action, param):
+        show_upload_dialog(self)
+
+    def on_recover_rd_clicked(self, action, param):
+        show_recovery_dialog(self)
+
+    def on_disconnect_ruida_clicked(self, action, param):
+        show_disconnect_dialog(self)
+
+    def on_reconnect_ruida_clicked(self, action, param):
+        reconnect_ruida(self)
 
     def on_hold_state_change(
         self, action: Gio.SimpleAction, value: GLib.Variant

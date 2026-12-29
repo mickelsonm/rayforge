@@ -55,6 +55,7 @@ from rayforge.machine.driver.driver import (
     ZHomingMode,
 )
 from rayforge.machine.driver.ruidarpa import rpa_adapter
+from rayforge.machine.driver.ruidarpa.rd_upload_guard import UploadGuard
 from rayforge.machine.driver.ruidarpa.rpa_adapter import (
     CONNECTION_AUTO,
     CONNECTION_NETWORK,
@@ -85,6 +86,11 @@ DIRECT_MODE = False
 RPC_MODE = True
 
 
+@pytest.fixture(autouse=True)
+def isolate_upload_guard(tmp_path, monkeypatch):
+    monkeypatch.setattr(rpa_adapter, "upload_guard", UploadGuard(tmp_path))
+
+
 async def _wait_until(condition: Callable[[], bool], timeout: float = 2.0):
     """Poll ``condition`` until true, failing the test on timeout."""
     loop = asyncio.get_running_loop()
@@ -113,6 +119,42 @@ async def _run_connect_cycle(adapter: RuidaRPAAdapter, condition):
             task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await task
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "adapter_pair", [DIRECT_MODE], ids=["direct"], indirect=True
+)
+async def test_recovery_marker_blocks_automatic_reconnect(adapter_pair):
+    adapter, backend = adapter_pair
+    guard = rpa_adapter.upload_guard
+    owner = object()
+    token = guard.connect(owner)
+    guard.begin(owner, token, "192.0.2.1", "TEST")
+    guard.finish(owner, safe=False)
+    guard.disconnect(owner)
+
+    await _run_connect_cycle(adapter, lambda: backend.stop.called)
+
+    backend.start.assert_not_called()
+    assert guard.requires_recovery()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "adapter_pair", [DIRECT_MODE], ids=["direct"], indirect=True
+)
+async def test_upload_rejects_a_replaced_connection(adapter_pair):
+    adapter, backend = adapter_pair
+    adapter._is_connected = True
+    adapter._upload_session_token = object()
+    target = adapter.upload_target()
+    assert target is not None
+    adapter._upload_session_token = object()
+
+    with pytest.raises(RuntimeError, match="connected direct UDP"):
+        await adapter.upload_named_file(target, "TEST", b"rd")
+    backend.upload_named_file.assert_not_called()
 
 
 @pytest_asyncio.fixture

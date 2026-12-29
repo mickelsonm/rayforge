@@ -13,6 +13,7 @@ import pytest
 from ruida_pa.rpalib.version import __version__
 from ruida_pa.ruidadriver.ruida_driver import RdDriver
 
+from rayforge.machine.driver.ruidarpa.rd_upload_guard import UploadGuard
 from rayforge.machine.driver.ruidarpa.rpa_direct_driver import RpaDirectDriver
 
 _LIVE_METHODS = [
@@ -47,6 +48,60 @@ def _direct_driver(connected: bool) -> tuple[RpaDirectDriver, Mock]:
     mock_driver.is_connected = connected
     driver._driver = mock_driver
     return driver, mock_driver
+
+
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_upload_failure_preserves_marker_only_if_uncertain(
+    tmp_path, monkeypatch, uncertain
+):
+    guard = UploadGuard(tmp_path)
+    monkeypatch.setattr(
+        "rayforge.machine.driver.ruidarpa.rpa_direct_driver.upload_guard",
+        guard,
+    )
+    monkeypatch.setattr(
+        "ruida_pa.ruidadriver.rd_upload.prepare_named_upload",
+        lambda filename, data: None,
+    )
+    driver, wrapped = _direct_driver(connected=True)
+    wrapped.upload_recovery_required = uncertain
+    wrapped.upload_named_file.side_effect = RuntimeError("upload failed")
+    owner = object()
+    token = guard.connect(owner)
+
+    with pytest.raises(RuntimeError, match="upload failed"):
+        driver.upload_named_file(owner, token, "192.0.2.1", "TEST", b"rd")
+
+    assert (guard.recovery_snapshot() is not None) is uncertain
+    wrapped.upload_named_file.assert_called_once_with("TEST", b"rd")
+    guard.disconnect(owner)
+
+
+def test_upload_keeps_marker_until_finished_and_never_starts_job(
+    tmp_path, monkeypatch
+):
+    guard = UploadGuard(tmp_path)
+    monkeypatch.setattr(
+        "rayforge.machine.driver.ruidarpa.rpa_direct_driver.upload_guard",
+        guard,
+    )
+    monkeypatch.setattr(
+        "ruida_pa.ruidadriver.rd_upload.prepare_named_upload",
+        lambda filename, data: None,
+    )
+    driver, wrapped = _direct_driver(connected=True)
+    owner = object()
+    token = guard.connect(owner)
+
+    def upload(filename, data):
+        assert guard.recovery_snapshot() is not None
+
+    wrapped.upload_named_file.side_effect = upload
+    driver.upload_named_file(owner, token, "192.0.2.1", "TEST", b"rd")
+    assert guard.recovery_snapshot() is None
+    wrapped.run.assert_not_called()
+    wrapped.run_job.assert_not_called()
+    guard.disconnect(owner)
 
 
 class TestLiveWrapperDelegation:
