@@ -134,6 +134,25 @@ class TestMaterialTestStep:
         assert kwargs["cols"] == 5
         assert kwargs["rows"] == 3
 
+    def test_get_assembler_kwargs_casts_passes_to_int(self, machine):
+        """Pass counts are whole numbers even when the settings rows
+        hand them over as floats."""
+        step = MaterialTestStep(name="Test")
+        step.passes_range = cast(tuple[int, int], (1.0, 6.0))
+        workpiece = MagicMock(spec=["size"])
+        workpiece.size = (100, 100)
+
+        with patch(
+            "rayforge.shared.units.formatter.get_context",
+            return_value=_mock_speed_preference(),
+        ):
+            kwargs = step.get_assembler_kwargs(machine, workpiece)
+
+        assert type(kwargs["min_passes"]) is int
+        assert type(kwargs["max_passes"]) is int
+        assert kwargs["min_passes"] == 1
+        assert kwargs["max_passes"] == 6
+
     def test_zero_line_interval_falls_back_to_spot_size(self, machine):
         """Line Interval 0 means auto (laser spot size). Passing the 0
         on to the assembler divides the cell height by zero, which
@@ -189,6 +208,17 @@ class TestMaterialTestStep:
         data = step.to_dict()
         restored = MaterialTestStep.from_dict(data)
         assert data == restored.to_dict()
+
+    def test_from_dict_normalizes_passes_range_to_int(self):
+        """A saved project with decimal pass counts loads with whole
+        numbers."""
+        data = MaterialTestStep(name="Test").to_dict()
+        data["passes_range"] = [1.0, 6.0]
+
+        restored = MaterialTestStep.from_dict(data)
+
+        assert all(type(v) is int for v in restored.passes_range)
+        assert restored.passes_range == (1, 6)
 
     def test_from_dict_migrates_legacy_opsproducer_params(self):
         """True legacy files store material-test params in
@@ -371,6 +401,27 @@ class TestMaterialTestComputePayload:
         assert spec.speed_unit_label == "mm/min"
         assert spec.speed_label_factor == 1.0
         assert spec.speed_label_precision == 0
+
+    def test_build_compute_payload_accepts_decimal_passes(self, machine):
+        """Editing Maximum Passes stores decimal values on the step;
+        the job build must still produce a valid spec."""
+        step = MaterialTestStep(name="mtg")
+        step.grid_mode = GridMode.POWER_VS_PASSES.value
+        step.passes_range = cast(tuple[int, int], (1.0, 6.0))
+        wp = WorkPiece(name="wp")
+        wp.set_size(100.0, 100.0)
+
+        with patch(
+            "rayforge.shared.units.formatter.get_context",
+            return_value=_mock_speed_preference(),
+        ):
+            _part, payload = step.build_compute_payload(machine, wp)
+        spec = payload.assembler.spec
+        assert isinstance(spec, MaterialTestGridSpec)
+        assert type(spec.min_passes) is int
+        assert type(spec.max_passes) is int
+        assert spec.min_passes == 1
+        assert spec.max_passes == 6
 
     def test_build_compute_payload_uses_preferred_speed_unit(self, machine):
         """The generated spec carries the user's speed unit for labels."""
