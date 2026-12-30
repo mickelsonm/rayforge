@@ -17,7 +17,7 @@ import {
   mdiBookOpenOutline,
   mdiMapOutline,
 } from '@mdi/js';
-import { tutorials } from '@site/src/data/tutorials';
+import { videos } from '@site/src/data/videos';
 
 function detectOs() {
   if (typeof window === 'undefined') {
@@ -214,41 +214,41 @@ function FeatureCardsSection() {
   );
 }
 
-function TutorialSpotlight() {
+function VideoSpotlight() {
   return (
     <section className={styles.spotlightSection}>
       <div className={styles.spotlightInner}>
         <div className={styles.spotlightHeader}>
           <p className={styles.kicker}>社区</p>
-          <h2 className={styles.spotlightTitle}>真实用户制作的教程</h2>
+          <h2 className={styles.spotlightTitle}>关于 Rayforge 的视频</h2>
           <p className={styles.spotlightSubtitle}>
-            向 Rayforge 真实用户制作的视频学习。下一个出现在这里的可能就是你的教程。
+            看看社区用 Rayforge 做出了什么——教程、对比以及更多内容。下一个出现在这里的可能就是你的视频。
           </p>
         </div>
 
-        {tutorials.length > 0 ? (
+        {videos.length > 0 ? (
           <div className={styles.spotlightGrid}>
-            {tutorials.map((tutorial) => (
+            {videos.map((video) => (
               <a
-                key={tutorial.id}
-                href={`https://www.youtube.com/watch?v=${tutorial.id}`}
+                key={video.id}
+                href={`https://www.youtube.com/watch?v=${video.id}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={styles.spotlightCard}
               >
                 <div className={styles.spotlightThumb}>
                   <img
-                    src={`https://img.youtube.com/vi/${tutorial.id}/hqdefault.jpg`}
-                    alt={tutorial.title}
+                    src={`https://img.youtube.com/vi/${video.id}/hqdefault.jpg`}
+                    alt={video.title}
                     loading="lazy"
                   />
                   <span className={styles.spotlightPlay}>
                     <Icon path={mdiPlayCircleOutline} size={1.4} />
                   </span>
                 </div>
-                <h3 className={styles.spotlightVideoTitle}>{tutorial.title}</h3>
+                <h3 className={styles.spotlightVideoTitle}>{video.title}</h3>
                 <span className={styles.spotlightCreator}>
-                  {tutorial.creator}
+                  {video.creator}
                 </span>
               </a>
             ))}
@@ -260,11 +260,11 @@ function TutorialSpotlight() {
             </div>
             <h3>这里还空着——来做第一位主角吧。</h3>
             <p>
-              制作一个 Rayforge 教程，我们会在首页展示它，附上你的名字和你的频道链接。
+              制作一个关于 Rayforge 的视频，我们会在首页展示它，附上你的名字和你的频道链接。
             </p>
             <Link to="/contributing" className={styles.buttonDark}>
               <Icon path={mdiPlayCircleOutline} size={0.85} />
-              <span>制作第一个教程</span>
+              <span>制作第一个视频</span>
             </Link>
           </div>
         )}
@@ -312,7 +312,7 @@ export default function Home() {
 
         <FeatureCardsSection />
 
-        <TutorialSpotlight />
+        <VideoSpotlight />
 
         <CommunitySection />
 
