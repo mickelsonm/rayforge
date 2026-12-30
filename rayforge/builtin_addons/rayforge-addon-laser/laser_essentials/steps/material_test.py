@@ -246,7 +246,7 @@ class MaterialTestStep(LaserStep):
         self.grid_mode = GridMode.POWER_VS_SPEED.value
         self.speed_range = (100.0, 500.0)
         self.power_range = (10.0, 100.0)
-        self.passes_range = (1, 5)
+        self.passes_range: tuple[int, int] = (1, 5)
         self.offset_range = (-0.5, 0.5)
         self.fixed_speed = 1000.0
         self.fixed_power = 50.0
