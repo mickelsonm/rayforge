@@ -246,7 +246,7 @@ class MaterialTestStep(LaserStep):
         self.grid_mode = GridMode.POWER_VS_SPEED.value
         self.speed_range = (100.0, 500.0)
         self.power_range = (10.0, 100.0)
-        self.passes_range = (1, 5)
+        self.passes_range: tuple[int, int] = (1, 5)
         self.offset_range = (-0.5, 0.5)
         self.fixed_speed = 1000.0
         self.fixed_power = 50.0
@@ -306,8 +306,8 @@ class MaterialTestStep(LaserStep):
         kwargs["max_speed"] = self.speed_range[1]
         kwargs["min_power"] = self.power_range[0]
         kwargs["max_power"] = self.power_range[1]
-        kwargs["min_passes"] = self.passes_range[0]
-        kwargs["max_passes"] = self.passes_range[1]
+        kwargs["min_passes"] = round(self.passes_range[0])
+        kwargs["max_passes"] = round(self.passes_range[1])
         kwargs["min_offset"] = self.offset_range[0]
         kwargs["max_offset"] = self.offset_range[1]
         kwargs["mode"] = "cut" if self.test_type == "Cut" else "engrave"
@@ -410,7 +410,10 @@ class MaterialTestStep(LaserStep):
             data.get("power_range", legacy.get("power_range", (10.0, 100.0)))
         )
         step.passes_range = tuple(
-            data.get("passes_range", legacy.get("passes_range", (1, 5)))
+            round(v)
+            for v in data.get(
+                "passes_range", legacy.get("passes_range", (1, 5))
+            )
         )
         step.offset_range = tuple(
             data.get("offset_range", legacy.get("offset_range", (-0.5, 0.5)))

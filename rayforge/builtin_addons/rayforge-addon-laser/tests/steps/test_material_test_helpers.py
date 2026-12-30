@@ -73,6 +73,32 @@ def test_draw_preview_fills_target_surface(size, params):
     assert bottom - top >= height * 0.95
 
 
+def test_draw_preview_normalizes_decimal_passes(monkeypatch, params):
+    """Decimal pass counts from the settings rows reach the preview
+    generator as whole numbers."""
+    captured = {}
+
+    def fake_preview(**kwargs):
+        captured.update(kwargs)
+        return np.zeros((4, 4, 4), dtype=np.uint8)
+
+    monkeypatch.setattr(
+        "laser_essentials.material_test_helpers."
+        "generate_material_test_grid_preview",
+        fake_preview,
+    )
+    params["passes_range"] = (1.0, 6.0)
+    surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 120, 90)
+    ctx = cairo.Context(surface)
+
+    draw_preview(ctx, 120, 90, params)
+
+    assert type(captured["min_passes"]) is int
+    assert type(captured["max_passes"]) is int
+    assert captured["min_passes"] == 1
+    assert captured["max_passes"] == 6
+
+
 def test_get_user_scale_is_one_when_unresized():
     assert get_user_scale((73.0, 73.0), (73.0, 73.0)) == pytest.approx(
         (1.0, 1.0)
