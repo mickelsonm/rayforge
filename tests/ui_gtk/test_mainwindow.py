@@ -1319,6 +1319,29 @@ def test_machine_settings_dialog_is_single_instance(app_and_window):
 
 
 @pytest.mark.ui
+def test_blocked_machine_switch_restores_selection(
+    app_and_window, monkeypatch
+):
+    _app, win = app_and_window
+    mgr = get_context().machine_mgr
+    machine_a = mgr.create_default_machine()
+    machine_b = mgr.create_default_machine()
+    get_context().config.set_machine(machine_a)
+    monkeypatch.setattr(
+        "rayforge.machine.models.manager.upload_guard.upload_active",
+        lambda: True,
+    )
+    action = win.action_manager.get_action("select-machine")
+
+    action.activate(GLib.Variant.new_string(machine_b.id))
+    process_events_for_duration(0.3)
+
+    assert get_context().config.machine is machine_a
+    assert action.get_state().get_string() == machine_a.id
+    assert win.machine_selector.get_selected_item().machine is machine_a
+
+
+@pytest.mark.ui
 def test_machine_settings_dialog_recreated_after_machine_switch(
     app_and_window,
 ):

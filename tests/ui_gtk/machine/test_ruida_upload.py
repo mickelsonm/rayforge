@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from rayforge.machine.driver.ruidarpa.rd_upload_guard import UploadGuard
 from rayforge.ui_gtk.machine import ruida_upload
 
 
@@ -192,6 +193,72 @@ async def test_cancel_waits_for_inflight_upload(tmp_path, monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         await task
     driver.upload_named_file.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("still_uploading", [True, False])
+async def test_failed_upload_disconnects_only_if_none_is_active(
+    tmp_path, monkeypatch, still_uploading
+):
+    guard = UploadGuard(tmp_path)
+    owner = object()
+    guard.begin(owner, guard.connect(owner), "192.0.2.1", "FIRST")
+    if not still_uploading:
+        guard.finish(owner, safe=False)
+    machine = MagicMock()
+    machine.disconnect = AsyncMock()
+    machine.has_controller = True
+    driver = machine.driver
+    driver.upload_named_file = AsyncMock(side_effect=RuntimeError("no"))
+    context = SimpleNamespace(config=SimpleNamespace(machine=machine))
+
+    async def on_main(function, *args):
+        return function(*args)
+
+    schedule = MagicMock()
+    monkeypatch.setattr(ruida_upload, "upload_guard", guard)
+    monkeypatch.setattr(ruida_upload, "get_context", lambda: context)
+    monkeypatch.setattr(ruida_upload.task_mgr, "run_on_main_thread", on_main)
+    monkeypatch.setattr(
+        ruida_upload.task_mgr, "schedule_on_main_thread", schedule
+    )
+    path = tmp_path / "job.rd"
+    path.write_bytes(b"test")
+
+    with pytest.raises(RuntimeError, match="no"):
+        await ruida_upload._upload(
+            None,
+            MagicMock(),
+            machine,
+            driver,
+            ("192.0.2.1", object()),
+            path,
+            "SECOND",
+        )
+
+    assert machine.disconnect.await_count == (0 if still_uploading else 1)
+    message = schedule.call_args.args[-1]
+    assert ("Recovery is required" in message) is not still_uploading
+
+
+@pytest.mark.asyncio
+async def test_recovery_refuses_during_upload(tmp_path, monkeypatch):
+    guard = UploadGuard(tmp_path)
+    owner = object()
+    guard.begin(owner, guard.connect(owner), "192.0.2.1", "FIRST")
+    machine = MagicMock()
+    machine.disconnect = AsyncMock()
+    monkeypatch.setattr(ruida_upload, "upload_guard", guard)
+    monkeypatch.setattr(
+        ruida_upload.task_mgr, "schedule_on_main_thread", MagicMock()
+    )
+    snapshot = guard.recovery_snapshot()
+    assert snapshot is not None
+
+    with pytest.raises(RuntimeError, match="upload to finish"):
+        await ruida_upload._recover(None, MagicMock(), [machine], snapshot)
+
+    machine.disconnect.assert_not_awaited()
 
 
 @pytest.mark.asyncio

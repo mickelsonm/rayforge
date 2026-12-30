@@ -283,7 +283,8 @@ async def _upload(
         logger.exception("Ruida RD upload failed")
         disconnect_error = False
         try:
-            recovery_required = upload_guard.requires_recovery()
+            # A live upload also has a marker; disconnecting would abort it.
+            recovery_required = upload_guard.recovery_pending()
         except OSError:
             logger.exception("Could not check the Ruida recovery marker")
             recovery_required = True
@@ -384,6 +385,8 @@ async def _recover(
     _ctx, win: "MainWindow", machines: list["Machine"], snapshot: bytes
 ) -> None:
     try:
+        if upload_guard.upload_active():
+            raise RuntimeError(_("Wait for the Ruida upload to finish."))
         for machine in machines:
             await machine.disconnect()
         await asyncio.to_thread(upload_guard.recover, snapshot)

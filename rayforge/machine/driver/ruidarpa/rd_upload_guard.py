@@ -120,7 +120,11 @@ class UploadGuard:
                 raise UploadGuardError(
                     _("Disconnect other Ruida machines before uploading.")
                 )
-            if self._upload is not None or self._marker_exists():
+            if self._upload is not None:
+                raise UploadGuardError(
+                    _("A Ruida upload is already in progress.")
+                )
+            if self._marker_exists():
                 raise UploadGuardError(_("A Ruida upload requires recovery."))
             data = json.dumps(
                 {"host": host, "filename": filename, "id": uuid4().hex}
@@ -167,6 +171,11 @@ class UploadGuard:
     def requires_recovery(self) -> bool:
         with self._mutex:
             return self._marker_exists()
+
+    def recovery_pending(self) -> bool:
+        """Whether a marker was left behind, not owned by a live upload."""
+        with self._mutex:
+            return self._upload is None and self._marker_exists()
 
     def recover(self, snapshot: bytes) -> None:
         with self._mutex:

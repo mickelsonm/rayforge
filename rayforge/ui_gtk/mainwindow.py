@@ -599,6 +599,9 @@ class MainWindow(Adw.ApplicationWindow):
         context.machine_mgr.machine_added.connect(self._update_machines_menu)
         context.machine_mgr.machine_removed.connect(self._update_machines_menu)
         context.machine_mgr.machine_updated.connect(self._update_machines_menu)
+        context.machine_mgr.machine_switch_blocked.connect(
+            self._on_machine_switch_blocked
+        )
         task_mgr.tasks_updated.connect(self.on_running_tasks_changed)
         self.needs_homing = (
             config.machine.home_on_start if config.machine else False
@@ -1028,6 +1031,19 @@ class MainWindow(Adw.ApplicationWindow):
                 active_machine.id if active_machine else ""
             )
         )
+
+    def _on_machine_switch_blocked(self, sender):
+        self._on_editor_notification(
+            self,
+            _("Wait for the Ruida upload to finish before switching."),
+        )
+        # Deferred: the dropdown may still be emitting its selection change.
+        GLib.idle_add(self._restore_machine_selection)
+
+    def _restore_machine_selection(self):
+        self.machine_selector.update_model_and_selection()
+        self._update_machines_menu()
+        return GLib.SOURCE_REMOVE
 
     def _update_macros_menu(self, *args):
         """Rebuilds the dynamic 'Macros' menu."""

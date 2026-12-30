@@ -669,8 +669,9 @@ class RuidaRPAAdapter(Driver):
         if not connected:
             self._machine_paused = False
             self._machine_job_running = False
-        self.state.status = (
-            DeviceStatus.IDLE if connected else DeviceStatus.UNKNOWN
+        self.state = replace(
+            self.state,
+            status=DeviceStatus.IDLE if connected else DeviceStatus.UNKNOWN,
         )
         # connection_status_changed is sent BEFORE state_changed so the
         # connection notification cannot be lost if a state_changed receiver
@@ -894,7 +895,9 @@ class RuidaRPAAdapter(Driver):
                 self._machine_paused = False
                 self._machine_job_running = False
                 if self.state.status != DeviceStatus.UNKNOWN:
-                    self.state.status = DeviceStatus.UNKNOWN
+                    self.state = replace(
+                        self.state, status=DeviceStatus.UNKNOWN
+                    )
                     self.state_changed.send(self, state=self.state)
                 if not await self._stop_backend():
                     self._keep_running = False

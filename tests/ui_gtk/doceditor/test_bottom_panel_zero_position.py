@@ -10,6 +10,8 @@ from unittest.mock import MagicMock
 import pytest
 from gi.repository import Gtk
 
+from rayforge.machine.transport.transport import TransportStatus
+
 
 @pytest.fixture
 def zero_panel(sync_machine):
@@ -49,6 +51,42 @@ def _check_zero_availability(panel, sensitive: bool, tooltip: str):
     ):
         assert button.get_sensitive() is sensitive
         assert button.get_tooltip_text() == tooltip
+
+
+@pytest.mark.ui
+def test_position_refreshes_when_only_connection_status_changes(
+    zero_panel, monkeypatch
+):
+    machine = zero_panel.machine
+    monkeypatch.setattr(
+        type(machine), "is_driverless", property(lambda _: False)
+    )
+    machine.device_state.machine_pos = (110.0, 120.0, 8.0)
+    machine.set_connection_status(TransportStatus.DISCONNECTED)
+    zero_panel._connect_machine_signals()
+    try:
+        zero_panel._update_wcs_ui()
+        zero_panel.position_row.set_subtitle.assert_called_with(
+            "Offline - Position Unknown"
+        )
+
+        machine.set_connection_status(TransportStatus.CONNECTED)
+        machine.connection_status_changed.send(
+            machine, status=TransportStatus.CONNECTED, message=""
+        )
+        subtitle = zero_panel.position_row.set_subtitle.call_args.args[0]
+        assert "X: 110.00" in subtitle
+        assert "Y: 120.00" in subtitle
+
+        machine.set_connection_status(TransportStatus.DISCONNECTED)
+        machine.connection_status_changed.send(
+            machine, status=TransportStatus.DISCONNECTED, message=""
+        )
+        zero_panel.position_row.set_subtitle.assert_called_with(
+            "Offline - Position Unknown"
+        )
+    finally:
+        zero_panel._disconnect_machine_signals()
 
 
 @pytest.mark.ui
