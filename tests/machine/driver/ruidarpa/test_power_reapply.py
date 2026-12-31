@@ -111,6 +111,37 @@ def _build_mode_changing_job(doc: Doc) -> Ops:
 class TestDuplicateWorkpiecePower:
     """Duplicated workpieces must keep the layer's requested power."""
 
+    def test_later_workpieces_still_cut_curves(self):
+        """Curves after the first workpiece must not become laser-off moves."""
+        doc = _build_doc()
+        layer_uid = doc.workflows[0].uid
+        ops = Ops()
+        ops.job_start()
+        ops.layer_start(layer_uid=layer_uid)
+        for index in range(3):
+            wp_uid = f"wp-{index}"
+            ops.workpiece_start(wp_uid)
+            ops.ops_section_start(SectionType.VECTOR_OUTLINE, wp_uid)
+            if index == 0:
+                ops.set_power(0.6)
+            ops.move_to(index * 10.0, 0.0, 0.0)
+            ops.bezier_to(
+                (index * 10.0 + 1.0, 4.0, 0.0),
+                (index * 10.0 + 4.0, 4.0, 0.0),
+                (index * 10.0 + 5.0, 0.0, 0.0),
+            )
+            ops.ops_section_end(SectionType.VECTOR_OUTLINE)
+            ops.workpiece_end(wp_uid)
+        ops.layer_end(layer_uid=layer_uid)
+        ops.job_end()
+
+        text = RuidaRPAEncoder().encode(ops, _build_machine(), doc).text
+
+        blocks = text.split("Workpiece Start uid=")[1:]
+        assert len(blocks) == 3
+        for block in blocks:
+            assert "\ncut_" in block.split("Workpiece End")[0]
+
     def test_duplicates_share_one_layer(self):
         doc = _build_doc()
         ops = _build_duplicated_workpieces_job(doc)
