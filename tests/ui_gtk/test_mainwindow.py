@@ -1773,6 +1773,40 @@ def test_workflow_eye_toggle_hides_canvas_ops(app_and_window):
 
 
 @pytest.mark.ui
+def test_untargeted_parts_hide_the_canvas_ops_of_a_step(app_and_window):
+    _app, win = app_and_window
+    editor = win.doc_editor
+    doc = editor.doc
+    step = doc.workflows[0].steps[0]
+    group = Group("Lines")
+    grouped = WorkPiece("Grouped")
+    group.add_child(grouped)
+    single = WorkPiece("Single")
+    doc.add_child(group)
+    doc.add_child(single)
+
+    def shown_parts():
+        process_events_for_duration(0.3)
+        return {
+            elem.data.name
+            for elem in win.surface.find_by_type(WorkPieceElement)
+            if elem._ops_visibility.get(step.uid, True)
+        }
+
+    editor.step.set_step_targets(step, [group.uid, single.uid])
+    assert shown_parts() == {"Grouped", "Single"}
+
+    editor.step.set_step_targets(step, [single.uid])
+    assert shown_parts() == {"Single"}
+
+    editor.step.set_step_targets(step, [grouped.uid])
+    assert shown_parts() == {"Grouped"}
+
+    editor.history_manager.undo()
+    assert shown_parts() == {"Single"}
+
+
+@pytest.mark.ui
 def test_stock_transform_refreshes_the_3d_scene(app_and_window):
     from unittest.mock import MagicMock
 
