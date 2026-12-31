@@ -7,8 +7,8 @@ from rayforge.image.svg.svgutil import (
     MM_PER_PX,
     NO_LAYER_KEY,
     extract_layer_manifest,
-    filter_svg_layers,
     get_natural_size,
+    layer_filter_ids,
     trim_svg,
 )
 from rayforge.image.util import parse_length
@@ -217,42 +217,16 @@ class TestExtractLayerManifest:
         assert extract_layer_manifest(data) == []
 
 
-# --- Tests for filter_svg_layers ---
+# --- Tests for layer_filter_ids ---
 
 
-class TestFilterSvgLayers:
-    def test_named_layer_drops_orphan_geometry(self, svg_orphan_data: bytes):
-        filtered = filter_svg_layers(svg_orphan_data, ["layer1"])
-        root = ET.fromstring(filtered)
-        tags = [child.tag.rsplit("}", 1)[-1] for child in root]
-        assert "rect" not in tags
-        assert tags.count("g") == 1
-        assert "defs" in tags
-        group = next(
-            child for child in root if child.tag.rsplit("}", 1)[-1] == "g"
-        )
-        assert group.get("id") == "layer1"
-
-    def test_pseudo_layer_keeps_only_orphan_geometry(
-        self, svg_orphan_data: bytes
-    ):
-        filtered = filter_svg_layers(svg_orphan_data, [NO_LAYER_KEY])
-        root = ET.fromstring(filtered)
-        groups = [
-            child for child in root if child.tag.rsplit("}", 1)[-1] == "g"
+class TestLayerFilterIds:
+    def test_named_layers_pass_through(self):
+        assert layer_filter_ids(["layer1", "layer2"]) == [
+            "layer1",
+            "layer2",
         ]
-        assert all(not group.get("id") for group in groups)
-        rects = [
-            child for child in root if child.tag.rsplit("}", 1)[-1] == "rect"
-        ]
-        assert len(rects) == 1
-        assert len(groups) == 1
 
-    def test_named_layer_keeps_orphans_when_pseudo_selected(
-        self, svg_orphan_data: bytes
-    ):
-        filtered = filter_svg_layers(svg_orphan_data, ["layer1", NO_LAYER_KEY])
-        root = ET.fromstring(filtered)
-        tags = [child.tag.rsplit("}", 1)[-1] for child in root]
-        assert tags.count("g") == 2
-        assert "rect" in tags
+    def test_ungrouped_layer_uses_the_empty_key(self):
+        assert layer_filter_ids([NO_LAYER_KEY]) == [""]
+        assert layer_filter_ids(["layer1", NO_LAYER_KEY]) == ["layer1", ""]

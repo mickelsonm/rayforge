@@ -3,7 +3,11 @@ import warnings
 from typing import TYPE_CHECKING, Optional
 from xml.etree import ElementTree as ET
 
-from raygeo.formats.svg import filter_svg_by_color
+from raygeo.formats.svg import (
+    filter_svg_by_color,
+    filter_svg_by_layer,
+    filter_svg_by_shape,
+)
 from raygeo.formats.svg.color import ColorAttr
 from raygeo.geo.types import Rect
 
@@ -14,7 +18,7 @@ from .svg_fallback import (
     cairo_surface_to_vips,
     render_svg_to_cairo,
 )
-from .svgutil import filter_svg_layers, keep_only_shape
+from .svgutil import layer_filter_ids
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", DeprecationWarning)
@@ -131,29 +135,28 @@ class SvgRenderer(Renderer):
         Renders raw SVG data to a pyvips Image by setting its pixel dimensions.
         Expects data to be pre-trimmed for content.
         Can optionally filter by layer IDs if 'visible_layer_ids' is passed.
-        Can optionally show a single shape if 'part_id' is passed.
+        Can optionally keep a single shape if 'part_id' is passed.
         Can optionally override the viewBox if 'viewbox' is passed
         (x, y, w, h).
         """
         if not data:
             return None
 
-        render_data = data
-        if visible_layer_ids:
-            render_data = filter_svg_layers(data, visible_layer_ids)
-        elif kwargs.get("color_key"):
-            render_data = filter_svg_by_color(
-                data.decode("utf-8", errors="replace"),
-                kwargs["color_key"],
-                kwargs.get("color_attr") or ColorAttr.ANY,
-            ).encode("utf-8")
-
-        if not render_data:
-            return None
-
         try:
+            svg_str = data.decode("utf-8", errors="replace")
+            if visible_layer_ids:
+                svg_str = filter_svg_by_layer(
+                    svg_str, layer_filter_ids(visible_layer_ids)
+                )
+            elif kwargs.get("color_key"):
+                svg_str = filter_svg_by_color(
+                    svg_str,
+                    kwargs["color_key"],
+                    kwargs.get("color_attr") or ColorAttr.ANY,
+                )
+
             # Modify SVG dimensions for the loader to render at target size
-            root = ET.fromstring(render_data)
+            root = ET.fromstring(svg_str)
             root.set("width", f"{width}px")
             root.set("height", f"{height}px")
             root.set("preserveAspectRatio", "none")
@@ -169,22 +172,27 @@ class SvgRenderer(Renderer):
             # non-uniformly scaled objects correctly.
             root.set("style", "overflow: visible")
 
-            image = self._load_image(root, width, height)
+            full_svg = ET.tostring(root)
+            image = self._load_image(full_svg, width, height)
             part_id = kwargs.get("part_id")
-            if image and part_id and keep_only_shape(root, part_id):
-                part_image = self._load_image(root, width, height)
-                if part_image:
-                    image = self._lighter_pixels(part_image, image)
+            if image and part_id:
+                full_str = full_svg.decode("utf-8")
+                part_str = filter_svg_by_shape(full_str, part_id)
+                if part_str != full_str:
+                    part_image = self._load_image(
+                        part_str.encode("utf-8"), width, height
+                    )
+                    if part_image:
+                        image = self._lighter_pixels(part_image, image)
             return image
         except (pyvips.Error, ET.ParseError, ValueError, TypeError):
             return None
 
     @staticmethod
     def _load_image(
-        root: ET.Element, width: int, height: int
+        svg_bytes: bytes, width: int, height: int
     ) -> pyvips.Image | None:
-        """Rasterizes an SVG tree at its own pixel dimensions."""
-        svg_bytes = ET.tostring(root)
+        """Rasterizes SVG data at its own pixel dimensions."""
         if SVG_LOAD_AVAILABLE:
             return pyvips.Image.svgload_buffer(svg_bytes)
         surface = render_svg_to_cairo(svg_bytes, width, height)

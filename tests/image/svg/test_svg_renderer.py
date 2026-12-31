@@ -15,6 +15,7 @@ from rayforge.core.vectorization_spec import (
 from rayforge.core.workpiece import WorkPiece
 from rayforge.image.svg.importer import SvgImporter
 from rayforge.image.svg.renderer import SvgRenderer
+from rayforge.image.svg.svgutil import NO_LAYER_KEY
 
 
 @pytest.fixture
@@ -328,11 +329,34 @@ class TestSvgRenderer:
 
         assert pixels[50, 50].tolist() == [center, center, center, 255]
 
-    def test_part_render_of_a_shape_without_id_is_not_blank(self):
-        """Without an id to look for, the render keeps every shape."""
-        parts = import_parts(b'<path d="M 0,0 L 40,40"/>')
+    def test_part_render_isolates_a_shape_without_id(self):
+        """A shape without an id is named by its place in the drawing."""
+        parts = import_parts(
+            b'<path d="M 0,0 L 40,40"/><path d="M 0,40 L 40,0"/>'
+        )
 
-        assert covered_quadrants(parts[0]) == DIAGONALS["a"]
+        assert sorted(covered_quadrants(part) for part in parts) == sorted(
+            [DIAGONALS["a"], DIAGONALS["b"]]
+        )
+
+    def test_render_base_image_keeps_the_ungrouped_layer(self, svg_renderer):
+        """The ungrouped layer's key selects content outside every group."""
+        svg = b"""
+        <svg width="100mm" height="100mm" viewBox="0 0 100 100"
+             xmlns="http://www.w3.org/2000/svg">
+            <g id="layer"><rect x="10" y="10" width="20"
+                               height="20" fill="#000000"/></g>
+            <rect x="60" y="60" width="20" height="20" fill="#000000"/>
+        </svg>
+        """
+        image = svg_renderer.render_base_image(
+            svg, 100, 100, visible_layer_ids=[NO_LAYER_KEY]
+        )
+
+        assert image is not None
+        alpha = image.numpy()[..., 3]
+        assert alpha[20, 20] == 0
+        assert alpha[70, 70] == 255
 
     @pytest.mark.parametrize(
         ("layer_source", "active_layer_ids"),

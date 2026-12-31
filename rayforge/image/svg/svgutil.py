@@ -1,6 +1,5 @@
 import logging
 import warnings
-from collections.abc import Iterator
 from gettext import gettext as _
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -42,7 +41,6 @@ NO_LAYER_KEY: str = "_no_layer"
 
 INKSCAPE_NS = "http://www.inkscape.org/namespaces/inkscape"
 SVG_NS = "http://www.w3.org/2000/svg"
-XLINK_NS = "http://www.w3.org/1999/xlink"
 
 # Tags that represent vector geometry
 SHAPE_TAGS = {
@@ -57,17 +55,6 @@ SHAPE_TAGS = {
     "image",
 }
 
-# Tags whose content is only drawn where something references it
-DEFINITION_TAGS = {
-    "defs",
-    "symbol",
-    "clipPath",
-    "mask",
-    "marker",
-    "pattern",
-}
-
-
 # Register namespaces to prevent ElementTree from mangling them (ns0:tags)
 try:
     ET.register_namespace("", SVG_NS)
@@ -78,6 +65,18 @@ try:
     ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
 except ValueError:
     pass  # Best effort registration
+
+
+def layer_filter_ids(visible_layer_ids: list[str]) -> list[str]:
+    """The layer ids raygeo's SVG layer filter selects.
+
+    The filter names root-level content outside every named group with
+    the empty string, which the document offers as ``NO_LAYER_KEY``.
+    """
+    return [
+        "" if layer_id == NO_LAYER_KEY else layer_id
+        for layer_id in visible_layer_ids
+    ]
 
 
 def _get_margins_from_data(
@@ -441,118 +440,3 @@ def extract_layer_manifest(data: bytes) -> list[dict[str, Any]]:
         )
 
     return layers
-
-
-def _layer_filter_keeps(
-    child: ET.Element, visible_layer_ids: list[str], keep_orphans: bool
-) -> bool:
-    """Whether a root-level element survives the layer filter."""
-    tag = _get_local_tag_name(child)
-    if tag == "g":
-        layer_id = child.get("id")
-        # If ID exists AND it is NOT in the visible list, remove it.
-        if layer_id:
-            return layer_id in visible_layer_ids
-        return keep_orphans
-    if _is_orphan_element(child):
-        return keep_orphans
-    return True
-
-
-def filter_svg_layers(data: bytes, visible_layer_ids: list[str]) -> bytes:
-    """
-    Returns a modified SVG with only specified top-level groups visible.
-
-    Root-level orphan geometry (shapes and unnamed groups) is kept only
-    when the ``NO_LAYER_KEY`` pseudo-layer is selected, matching the
-    layer-aware vector extraction which never assigns it to a named layer.
-    """
-    if not data:
-        return b""
-
-    try:
-        root = ET.fromstring(data)
-        elements_to_remove = []
-        keep_orphans = NO_LAYER_KEY in visible_layer_ids
-
-        for child in root:
-            if not _layer_filter_keeps(child, visible_layer_ids, keep_orphans):
-                elements_to_remove.append(child)
-
-        for elem in elements_to_remove:
-            root.remove(elem)
-
-        # Registering namespaces at module level helps, but ET.tostring
-        # needs to know we want to preserve the environment.
-        return ET.tostring(root, encoding="utf-8")
-    except ET.ParseError:
-        return data
-
-
-def shape_key(shape_id: str) -> str:
-    """The key an imported part stores for the shape it came from."""
-    return f"svg-shape-{shape_id}"
-
-
-def _resolve_use(
-    element: ET.Element, elements: dict[str | None, ET.Element]
-) -> ET.Element | None:
-    """The element a ``<use>`` draws, or any other element itself."""
-    seen: list[ET.Element] = []
-    target: ET.Element | None = element
-    while target is not None and _get_local_tag_name(target) == "use":
-        if target in seen:
-            return None
-        seen.append(target)
-        href = target.get("href") or target.get(f"{{{XLINK_NS}}}href") or ""
-        target = elements.get(href.removeprefix("#"))
-    return target
-
-
-def _drawn_shapes(
-    parent: ET.Element,
-    elements: dict[str | None, ET.Element],
-    ancestors: tuple[ET.Element, ...] = (),
-) -> Iterator[tuple[ET.Element, ET.Element, str | None]]:
-    """
-    Yields each element that draws a vector shape, with its parent element
-    and the id of the shape. A clone draws the shape it refers to.
-    """
-    for child in parent:
-        shape = _resolve_use(child, elements)
-        if shape is None or shape in ancestors:
-            continue
-        tag = _get_local_tag_name(shape)
-        if tag in SHAPE_TAGS - {"text", "image"}:
-            yield parent, child, shape.get("id")
-        elif shape is not child or tag not in DEFINITION_TAGS:
-            yield from _drawn_shapes(shape, elements, (*ancestors, shape))
-
-
-def keep_only_shape(root: ET.Element, part_id: str) -> bool:
-    """
-    Hides every drawn vector shape except the one a part came from.
-
-    Text and images stay, because they never become parts of their own.
-    The hidden shapes move to a ``<defs>`` element, so that clips and text
-    paths can still refer to them. The tree is left unchanged if no drawn
-    shape has the part's id, which is the case for shapes the file gives
-    no id. Returns whether any shape was hidden.
-    """
-    elements: dict[str | None, ET.Element] = {}
-    for element in root.iter():
-        elements.setdefault(element.get("id"), element)
-    others = {}
-    found = False
-    for parent, element, shape_id in _drawn_shapes(root, elements):
-        if shape_id and shape_key(shape_id) == part_id:
-            found = True
-        else:
-            others[element] = parent
-    if not found or not others:
-        return False
-    hidden = ET.SubElement(root, f"{root.tag.removesuffix('svg')}defs")
-    for element, parent in others.items():
-        parent.remove(element)
-        hidden.append(element)
-    return True
