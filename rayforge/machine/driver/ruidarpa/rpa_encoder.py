@@ -514,7 +514,9 @@ class RuidaRPAEncoder:
         end = ops.endpoint(idx)
 
         sub_ops = ops.linearize(idx, start_pos)
-        power = self._power_fraction
+        # A workpiece end clears _power_fraction, but the optimizer may
+        # have left this curve's SET_POWER in an earlier workpiece.
+        power = self._power_fraction or self._last_requested_power or 0.0
         for j in range(sub_ops.len()):
             sub_ct = sub_ops.command_type(j)
             if sub_ct == CommandType.LINE_TO:
