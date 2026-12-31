@@ -82,6 +82,7 @@ class DocumentTree(Gtk.Box):
         #: here follows the default its row kind declares.
         self._expanded: dict[str, bool] = {}
         self._selected: set[str] = set()
+        self._selected_keys: dict[str, tuple[str, str, str | None]] = {}
         self._anchor: tuple[str, str, str | None] | None = None
         self._tree = TreeWidget()
         self._drag = DragController(self)
@@ -158,6 +159,7 @@ class DocumentTree(Gtk.Box):
         if doc is not None:
             self._connect(doc)
         self._selected.clear()
+        self._selected_keys.clear()
         self._anchor = None
         self.refresh()
 
@@ -211,6 +213,14 @@ class DocumentTree(Gtk.Box):
     def selected_uids(self) -> set[str]:
         """The uids of the selected rows."""
         return set(self._selected)
+
+    def selected_target_uids(self, step_uid: str) -> set[str]:
+        """The uids of targets currently selected under *step_uid*."""
+        return {
+            uid
+            for uid in self._selected
+            if self._selected_keys.get(uid) == ("target", uid, step_uid)
+        }
 
     # ── Refresh ───────────────────────────────────────────────────
 
@@ -299,6 +309,7 @@ class DocumentTree(Gtk.Box):
         if selected == self._selected:
             return
         self._selected = selected
+        self._selected_keys.clear()
         self._apply_selection()
 
     def _anchor_key(self, uid: str) -> tuple[str, str, str | None] | None:
@@ -351,22 +362,26 @@ class DocumentTree(Gtk.Box):
     ) -> list[NodeSpec]:
         """The specs of the selected rows, in the order they are shown.
 
-        ``clicked`` is the row that was activated. It takes precedence over
-        the first visible row with the same uid, so a part row under a step
-        keeps its step assignment even when the same part is also listed
-        under Parts.
+        Each uid resolves to the row that selected it, so a part row under
+        a step keeps its step assignment even when the same part is also
+        listed under Parts. ``clicked`` takes precedence over any stored
+        row for its uid.
         """
+        rows = list(self._tree.rows())
+        by_key = {row.spec.key: row.spec for row in rows}
         specs: list[NodeSpec] = []
         seen: set[str] = set()
-        for row in self._tree.rows():
+        for row in rows:
             uid = row.spec.uid
             if uid not in self._selected or uid in seen:
                 continue
             seen.add(uid)
             if clicked is not None and clicked.uid == uid:
                 specs.append(clicked)
-            else:
-                specs.append(row.spec)
+                continue
+            key = self._selected_keys.get(uid)
+            spec = by_key.get(key) if key is not None else None
+            specs.append(spec if spec is not None else row.spec)
         return specs
 
     def on_row_activated(
@@ -390,24 +405,34 @@ class DocumentTree(Gtk.Box):
     def _select(self, spec: NodeSpec, *, extend: bool, toggle: bool) -> None:
         """Applies a plain, Shift or Ctrl click on *spec*."""
         if extend and spec.multi_selectable and self._anchor is not None:
-            range_uids = self._uids_in_range(spec)
-            if range_uids is not None:
+            range_specs = self._specs_in_range(spec)
+            if range_specs is not None:
+                range_keys: dict[str, tuple[str, str, str | None]] = {}
+                for item in range_specs:
+                    range_keys.setdefault(item.uid, item.key)
                 if toggle:
-                    self._selected |= range_uids
+                    self._selected |= set(range_keys)
+                    for uid, key in range_keys.items():
+                        self._selected_keys.setdefault(uid, key)
                 else:
-                    self._selected = range_uids
+                    self._selected = set(range_keys)
+                    self._selected_keys = range_keys
+                self._selected_keys[spec.uid] = spec.key
                 return
         if toggle and spec.multi_selectable:
             if spec.uid in self._selected:
                 self._selected.discard(spec.uid)
+                self._selected_keys.pop(spec.uid, None)
             else:
                 self._selected.add(spec.uid)
+                self._selected_keys[spec.uid] = spec.key
         else:
             self._selected = {spec.uid}
+            self._selected_keys = {spec.uid: spec.key}
         self._anchor = spec.key if spec.multi_selectable else None
 
-    def _uids_in_range(self, target: NodeSpec) -> set[str] | None:
-        """The selectable uids between the anchor and *target*."""
+    def _specs_in_range(self, target: NodeSpec) -> list[NodeSpec] | None:
+        """The selectable specs between the anchor and *target*."""
         anchor = self._anchor
         if anchor is None:
             return None
@@ -420,11 +445,9 @@ class DocumentTree(Gtk.Box):
             return None
         if start > end:
             start, end = end, start
-        return {
-            spec.uid
-            for spec in specs[start : end + 1]
-            if spec.multi_selectable
-        }
+        return [
+            spec for spec in specs[start : end + 1] if spec.multi_selectable
+        ]
 
     def on_row_double_clicked(
         self,

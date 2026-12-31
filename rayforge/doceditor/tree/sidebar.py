@@ -58,9 +58,9 @@ class Sidebar(Gtk.Widget):
         self._stock_properties_dialog: StockPropertiesDialog | None = None
         self._workflow_settings_dialog: WorkflowSettingsDialog | None = None
         self._workflow_settings_workflow: Workflow | None = None
-        self._selected_ops_target: (
-            tuple[Workflow, Step | None, DocItem] | None
-        ) = None
+        self._selected_ops_targets: list[
+            tuple[Workflow, Step | None, DocItem]
+        ] = []
         self._paned: Gtk.Paned | None = None
         self._paned_position_handler = 0
         self._paned_max_position_handler = 0
@@ -333,10 +333,11 @@ class Sidebar(Gtk.Widget):
     def set_selected_items(self, items: list[DocItem]):
         """Highlights the given items in the tree."""
         selected_uids = {item.uid for item in items}
-        if self._selected_ops_target is not None and selected_uids != {
-            self._selected_ops_target[2].uid
+        if self._selected_ops_targets and selected_uids != {
+            target.uid
+            for _workflow, _step, target in self._selected_ops_targets
         }:
-            self._selected_ops_target = None
+            self._selected_ops_targets = []
         self.tree.set_selected_items(items)
 
     def select_item(self, item: DocItem):
@@ -366,12 +367,18 @@ class Sidebar(Gtk.Widget):
             item = self._doc.find_descendant_by_uid(spec.uid)
             if item is not None:
                 items.append(item)
-        self._selected_ops_target = None
-        if len(specs) == 1 and specs[0].kind == "target":
-            # Resolve through the selected spec, not by uid: the same
-            # target is listed under every step that targets it, and
-            # a uid lookup would return whichever row comes first.
-            self._selected_ops_target = self.tree.target_assignment(specs[0])
+        self._selected_ops_targets = []
+        if specs and all(spec.kind == "target" for spec in specs):
+            targets = []
+            for spec in specs:
+                # Resolve through each selected spec, not by uid: the
+                # same target is listed under every step that targets
+                # it, and a uid lookup would return whichever row comes
+                # first.
+                assignment = self.tree.target_assignment(spec)
+                if assignment is not None:
+                    targets.append(assignment)
+            self._selected_ops_targets = targets
         self.item_selected.send(self, items=items)
 
     def _on_item_hovered(self, sender, item):
@@ -490,6 +497,12 @@ class Sidebar(Gtk.Widget):
     def _on_step_targets_changed(
         self, sender, step: Step, target_uids: list[str]
     ):
+        kept = set(target_uids)
+        self._selected_ops_targets = [
+            entry
+            for entry in self._selected_ops_targets
+            if entry[1] is not step or entry[2].uid in kept
+        ]
         self.editor.step.set_step_targets(step, target_uids)
 
     def _on_target_move_requested(
@@ -549,36 +562,50 @@ class Sidebar(Gtk.Widget):
             self.editor.step.set_step_targets(target, uids)
 
     def _on_target_delete_requested(self, sender, target: DocItem):
-        self._selected_ops_target = None
+        self._selected_ops_targets = []
         self.editor.edit.remove_items([target])
         self.set_selected_items([])
         self.item_selected.send(self, items=[])
 
-    def remove_selected_target_assignment(self) -> bool:
-        """Removes the selected operation target from its assignment.
+    def _target_removal_updates(self) -> list[tuple[Step, list[str]]]:
+        removed_by_step: dict[str, set[str]] = {}
+        steps: dict[str, Step] = {}
+        for workflow, step, target in self._selected_ops_targets:
+            target_steps = [step] if step is not None else workflow.steps
+            for candidate in target_steps:
+                steps[candidate.uid] = candidate
+                removed_by_step.setdefault(candidate.uid, set()).add(
+                    target.uid
+                )
+        updates: list[tuple[Step, list[str]]] = []
+        for step_uid, removed in removed_by_step.items():
+            step = steps[step_uid]
+            uids = [uid for uid in step.target_uids if uid not in removed]
+            if uids != step.target_uids:
+                updates.append((step, uids))
+        return updates
 
-        Returns True when the selection represented an assignment and
+    def remove_selected_target_assignment(self) -> bool:
+        """Removes selected operation targets from their assignments.
+
+        Returns True when the selection represented assignments and
         was handled; returns False for ordinary item selections.
         """
-        if self._selected_ops_target is None:
+        if not self._selected_ops_targets:
             return False
-        workflow, step, target = self._selected_ops_target
-        if step is not None:
-            uids = [uid for uid in step.target_uids if uid != target.uid]
-            if uids == step.target_uids:
-                return False
+        updates = self._target_removal_updates()
+        if not updates:
+            return False
+        if len(updates) == 1:
+            step, uids = updates[0]
             self.editor.step.set_step_targets(step, uids)
         else:
-            changed = False
-            for step in workflow.steps:
-                uids = [uid for uid in step.target_uids if uid != target.uid]
-                if uids == step.target_uids:
-                    continue
-                self.editor.step.set_step_targets(step, uids)
-                changed = True
-            if not changed:
-                return False
-        self._selected_ops_target = None
+            with self.editor.doc.history_manager.transaction(
+                _("Remove from Step")
+            ):
+                for step, uids in updates:
+                    self.editor.step.set_step_targets(step, uids)
+        self._selected_ops_targets = []
         return True
 
     def _on_target_assignment_requested(
