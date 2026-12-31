@@ -452,13 +452,13 @@ class Workflow(DocItem, VisibleMixin, ABC):
         The targets it should run for are the workflow's own, groups
         included: inheriting the parts a group covers would turn one
         group assignment into a list of individual targets. A workflow
-        that has no targets yet adopts every part in the document, so a
-        first step is never born with nothing to do.
+        that has no targets yet adopts the document's top-level parts and
+        groups, so a first step is never born with nothing to do.
         """
         if step.needs_workpieces and not step.target_uids:
             uids = self.target_uids
             if not uids and self.doc is not None:
-                uids = [wp.uid for wp in self.doc.all_workpieces]
+                uids = [item.uid for item in self.doc.content_items]
             step.set_target_uids(uids)
         self._color_step(step)
         self.add_child(step)

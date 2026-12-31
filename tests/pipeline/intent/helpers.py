@@ -30,6 +30,6 @@ def _make_doc(step: _TestStep, *workpieces: WorkPiece) -> Doc:
     wf = layer.workflows[0]
     assert wf is not None
     for wp in workpieces:
-        layer.add_child(wp)
+        doc.add_child(wp)
     wf.add_step(step)
     return doc

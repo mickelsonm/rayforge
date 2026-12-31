@@ -53,6 +53,24 @@ def test_add_step_inherits_workflow_parts(workflow):
     assert step.target_uids == ["wp-a", "wp-b"]
 
 
+def test_first_step_targets_groups_instead_of_their_parts(workflow):
+    """A group joins the first step as one target, not part by part."""
+    doc = Doc()
+    doc.add_child(workflow)
+    group = Group("Lines")
+    group.add_child(WorkPiece("A"))
+    group.add_child(WorkPiece("B"))
+    single = WorkPiece("C")
+    doc.add_child(group)
+    doc.add_child(single)
+    step = Step("Test Step")
+
+    workflow.add_step(step)
+
+    assert step.target_uids == [group.uid, single.uid]
+    assert [wp.name for wp in workflow.workpieces] == ["A", "B", "C"]
+
+
 def test_empty_workpiece_list_selects_no_parts(workflow):
     wp = WorkPiece("Part")
     step = Step("Test Step")
