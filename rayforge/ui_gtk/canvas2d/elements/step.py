@@ -1,9 +1,10 @@
 import logging
 from typing import TYPE_CHECKING, cast
 
+from ....core.item import DocItem
 from ....core.workflow import Step
+from ....core.workpiece import WorkPiece
 from ...canvas import CanvasElement
-from .group import GroupElement
 from .workpiece import WorkPieceElement
 
 if TYPE_CHECKING:
@@ -126,9 +127,10 @@ class StepElement(CanvasElement):
 
     def _update_sibling_ops_visibility(self):
         """
-        THE CORE LOGIC: Finds all WorkPieceElement siblings in the same parent
-        (DocumentElement) and tells them to update the visibility of the ops
-        layer corresponding to this step.
+        THE CORE LOGIC: Finds all WorkPieceElements in the same parent
+        (DocumentElement), including those inside groups, and tells them to
+        update the visibility of the ops layer corresponding to this step.
+        A part the step does not target never shows the step's ops.
         """
         if not self.parent:
             return
@@ -142,7 +144,20 @@ class StepElement(CanvasElement):
             f"({is_visible}) to siblings."
         )
 
-        # Iterate through all children of the parent (the DocumentElement)
-        for child in parent.children:
-            if isinstance(child, (WorkPieceElement, GroupElement)):
-                child.set_ops_visibility(step_uid, is_visible)
+        target_uids = set(self.data.target_uids)
+        for elem in parent.find_by_type(WorkPieceElement):
+            wp_elem = cast(WorkPieceElement, elem)
+            wp_elem.set_ops_visibility(
+                step_uid,
+                is_visible and self._is_targeted(wp_elem.data, target_uids),
+            )
+
+    @staticmethod
+    def _is_targeted(workpiece: WorkPiece, target_uids: set[str]) -> bool:
+        """Whether the part or any group around it is a target."""
+        item: DocItem | None = workpiece
+        while item is not None:
+            if item.uid in target_uids:
+                return True
+            item = item.parent
+        return False
