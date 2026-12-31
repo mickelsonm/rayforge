@@ -272,6 +272,26 @@ class TestSvgRenderer:
         for part in parts:
             assert covered_quadrants(part) == DIAGONALS[part.name]
 
+    def test_part_render_isolates_an_overlapping_clone(self):
+        """An original and its overlapping clone keep separate drawings."""
+        parts = import_parts(
+            b'<path id="a" d="M 0,0 L 40,40"/>'
+            b'<use xlink:href="#a" transform="translate(5,0)"/>'
+        )
+        original, clone = parts
+        assert original.source_segment is not None
+        assert clone.source_segment is not None
+        assert original.source_segment.import_part_id == "svg-shape-a"
+        assert clone.source_segment.import_part_id == "svg-shape-a#1"
+
+        original_px = rendered_pixels(original)
+        assert original_px[12, 25].tolist() == [0, 0, 0, 0]
+        assert original_px[25, 25].tolist() == [0, 0, 0, 255]
+
+        clone_px = rendered_pixels(clone)
+        assert clone_px[37, 25].tolist() == [0, 0, 0, 0]
+        assert clone_px[25, 25].tolist() == [0, 0, 0, 255]
+
     def test_part_render_keeps_a_clip_that_uses_another_shape(self):
         """A shape that is not shown can still clip the part."""
         parts = import_parts(
