@@ -198,7 +198,8 @@ class SvgRenderer(Renderer):
         Takes each pixel from whichever image is lighter on white.
 
         This drops what other shapes add around a part, but keeps lighter
-        shapes on top of it, such as white text on a black plate.
+        shapes on top of it, such as white text on a black plate. It never
+        makes a part darker, so a darker shape on top of it is dropped.
         """
         part_tone, full_tone = (
             image.flatten(background=255).colourspace("b-w")

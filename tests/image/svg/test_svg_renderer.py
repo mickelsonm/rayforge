@@ -243,18 +243,46 @@ class TestSvgRenderer:
         for part in parts:
             assert covered_quadrants(part) == DIAGONALS[part.name]
 
-    def test_part_render_keeps_a_cloned_shape(self):
-        """A clone has the id of its original and must still be drawn."""
-        parts = import_parts(
+    @pytest.mark.parametrize(
+        "shapes",
+        [
             b"""
-            <path id="a" d="M 0,0 L 40,40"/>
-            <use xlink:href="#a" transform="translate(50,0)"/>
-            """
-        )
+            <defs><path id="a" d="M 0,0 L 40,40"/></defs>
+            <use xlink:href="#a"/>
+            <path id="b" d="M 0,40 L 40,0"/>
+            """,
+            b"""
+            <defs>
+              <g id="both">
+                <path id="a" d="M 0,0 L 40,40"/>
+                <path id="b" d="M 0,40 L 40,0"/>
+              </g>
+            </defs>
+            <use xlink:href="#both"/>
+            """,
+        ],
+        ids=["shape", "group"],
+    )
+    def test_part_render_excludes_overlapping_clones(self, shapes):
+        """A clone counts as the shape it refers to."""
+        parts = import_parts(shapes)
 
         assert len(parts) == 2
         for part in parts:
-            assert covered_quadrants(part) == DIAGONALS["a"]
+            assert covered_quadrants(part) == DIAGONALS[part.name]
+
+    def test_part_render_keeps_a_clip_that_uses_another_shape(self):
+        """A shape that is not shown can still clip the part."""
+        parts = import_parts(
+            b"""
+            <clipPath id="clip"><use xlink:href="#corner"/></clipPath>
+            <rect id="corner" width="15" height="15"/>
+            <path id="a" d="M 0,0 L 40,40" clip-path="url(#clip)"/>
+            """
+        )
+        part = next(part for part in parts if part.name == "a")
+
+        assert covered_quadrants(part) == (True, False, False, False)
 
     @pytest.mark.parametrize("tone", [255, 128])
     def test_part_render_keeps_lighter_shapes_on_top(self, tone):
@@ -276,6 +304,29 @@ class TestSvgRenderer:
 
         assert pixels[5, 5].tolist() == [0, 0, 0, 255]
         assert pixels[50, 50].tolist() == [tone, tone, tone, 255]
+
+    @pytest.mark.parametrize(
+        ("part_name", "center"), [("back", 128), ("front", 0)]
+    )
+    def test_part_render_ignores_darker_shapes(self, part_name, center):
+        """
+        A darker shape on top does not darken a part, and a lighter shape
+        behind a part does not lighten it.
+        """
+        parts = import_parts(
+            b"""
+            <g stroke="none">
+              <rect id="back" width="40" height="40" fill="#808080"/>
+              <rect id="front" x="10" y="10" width="20" height="20"
+                    fill="#000000"/>
+            </g>
+            """
+        )
+        part = next(part for part in parts if part.name == part_name)
+
+        pixels = rendered_pixels(part)
+
+        assert pixels[50, 50].tolist() == [center, center, center, 255]
 
     def test_part_render_of_a_shape_without_id_is_not_blank(self):
         """Without an id to look for, the render keeps every shape."""

@@ -42,6 +42,7 @@ NO_LAYER_KEY: str = "_no_layer"
 
 INKSCAPE_NS = "http://www.inkscape.org/namespaces/inkscape"
 SVG_NS = "http://www.w3.org/2000/svg"
+XLINK_NS = "http://www.w3.org/1999/xlink"
 
 # Tags that represent vector geometry
 SHAPE_TAGS = {
@@ -65,9 +66,6 @@ DEFINITION_TAGS = {
     "marker",
     "pattern",
 }
-
-# Prefix of the id an imported part gets from its shape in the file
-SHAPE_ID_PREFIX = "svg-shape-"
 
 
 # Register namespaces to prevent ElementTree from mangling them (ns0:tags)
@@ -491,38 +489,70 @@ def filter_svg_layers(data: bytes, visible_layer_ids: list[str]) -> bytes:
         return data
 
 
+def shape_key(shape_id: str) -> str:
+    """The key an imported part stores for the shape it came from."""
+    return f"svg-shape-{shape_id}"
+
+
+def _resolve_use(
+    element: ET.Element, elements: dict[str | None, ET.Element]
+) -> ET.Element | None:
+    """The element a ``<use>`` draws, or any other element itself."""
+    seen: list[ET.Element] = []
+    target: ET.Element | None = element
+    while target is not None and _get_local_tag_name(target) == "use":
+        if target in seen:
+            return None
+        seen.append(target)
+        href = target.get("href") or target.get(f"{{{XLINK_NS}}}href") or ""
+        target = elements.get(href.removeprefix("#"))
+    return target
+
+
 def _drawn_shapes(
     parent: ET.Element,
-) -> Iterator[tuple[ET.Element, ET.Element]]:
-    """Yields each directly drawn vector shape with its parent element."""
+    elements: dict[str | None, ET.Element],
+    ancestors: tuple[ET.Element, ...] = (),
+) -> Iterator[tuple[ET.Element, ET.Element, str | None]]:
+    """
+    Yields each element that draws a vector shape, with its parent element
+    and the id of the shape. A clone draws the shape it refers to.
+    """
     for child in parent:
-        tag = _get_local_tag_name(child)
-        if tag in DEFINITION_TAGS:
+        shape = _resolve_use(child, elements)
+        if shape is None or shape in ancestors:
             continue
+        tag = _get_local_tag_name(shape)
         if tag in SHAPE_TAGS - {"text", "image"}:
-            yield parent, child
-        else:
-            yield from _drawn_shapes(child)
+            yield parent, child, shape.get("id")
+        elif shape is not child or tag not in DEFINITION_TAGS:
+            yield from _drawn_shapes(shape, elements, (*ancestors, shape))
 
 
 def keep_only_shape(root: ET.Element, part_id: str) -> bool:
     """
-    Removes every drawn vector shape except the one a part came from.
+    Hides every drawn vector shape except the one a part came from.
 
     Text and images stay, because they never become parts of their own.
-    The tree is left unchanged if no drawn shape has the part's id, which
-    is the case for shapes the file gives no id. Returns whether any shape
-    was removed.
+    The hidden shapes move to a ``<defs>`` element, so that clips and text
+    paths can still refer to them. The tree is left unchanged if no drawn
+    shape has the part's id, which is the case for shapes the file gives
+    no id. Returns whether any shape was hidden.
     """
-    shape_id = part_id.removeprefix(SHAPE_ID_PREFIX)
-    shapes = list(_drawn_shapes(root))
-    if not any(shape.get("id") == shape_id for _parent, shape in shapes):
+    elements: dict[str | None, ET.Element] = {}
+    for element in root.iter():
+        elements.setdefault(element.get("id"), element)
+    others = {}
+    found = False
+    for parent, element, shape_id in _drawn_shapes(root, elements):
+        if shape_id and shape_key(shape_id) == part_id:
+            found = True
+        else:
+            others[element] = parent
+    if not found or not others:
         return False
-    others = [
-        (parent, shape)
-        for parent, shape in shapes
-        if shape.get("id") != shape_id
-    ]
-    for parent, shape in others:
-        parent.remove(shape)
-    return bool(others)
+    hidden = ET.SubElement(root, f"{root.tag.removesuffix('svg')}defs")
+    for element, parent in others.items():
+        parent.remove(element)
+        hidden.append(element)
+    return True
