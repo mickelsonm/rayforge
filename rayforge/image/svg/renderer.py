@@ -14,7 +14,7 @@ from .svg_fallback import (
     cairo_surface_to_vips,
     render_svg_to_cairo,
 )
-from .svgutil import filter_svg_layers
+from .svgutil import filter_svg_layers, keep_only_shape
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", DeprecationWarning)
@@ -39,7 +39,8 @@ class SvgRenderer(Renderer):
     ) -> "RenderSpecification":
         """
         Calculates the render specification for an SVG source. This method
-        populates the kwargs with `viewbox` or `visible_layer_ids` as needed.
+        populates the kwargs with `viewbox`, `visible_layer_ids` or `part_id`
+        as needed.
         """
         kwargs = {}
         target_width, target_height = target_size
@@ -60,6 +61,11 @@ class SvgRenderer(Renderer):
                     kwargs["color_attr"] = spec.color_attr
                 else:
                     kwargs["visible_layer_ids"] = [segment.layer_id]
+
+            # Parts of the same layer can overlap, so the render is also
+            # narrowed down to the shape the part was imported from.
+            if segment.import_part_id:
+                kwargs["part_id"] = segment.import_part_id
 
             # Handle viewbox cropping for direct vector imports
             if segment.crop_window_px:
@@ -125,6 +131,7 @@ class SvgRenderer(Renderer):
         Renders raw SVG data to a pyvips Image by setting its pixel dimensions.
         Expects data to be pre-trimmed for content.
         Can optionally filter by layer IDs if 'visible_layer_ids' is passed.
+        Can optionally show a single shape if 'part_id' is passed.
         Can optionally override the viewBox if 'viewbox' is passed
         (x, y, w, h).
         """
@@ -162,21 +169,42 @@ class SvgRenderer(Renderer):
             # non-uniformly scaled objects correctly.
             root.set("style", "overflow: visible")
 
-            svg_bytes = ET.tostring(root)
-
-            if SVG_LOAD_AVAILABLE:
-                image = pyvips.Image.svgload_buffer(svg_bytes)
-            else:
-                surface = render_svg_to_cairo(svg_bytes, width, height)
-                if not surface:
-                    return None
-                image = cairo_surface_to_vips(surface)
-                if not image:
-                    return None
-
+            image = self._load_image(root, width, height)
+            part_id = kwargs.get("part_id")
+            if image and part_id and keep_only_shape(root, part_id):
+                part_image = self._load_image(root, width, height)
+                if part_image:
+                    image = self._lighter_pixels(part_image, image)
             return image
         except (pyvips.Error, ET.ParseError, ValueError, TypeError):
             return None
+
+    @staticmethod
+    def _load_image(
+        root: ET.Element, width: int, height: int
+    ) -> pyvips.Image | None:
+        """Rasterizes an SVG tree at its own pixel dimensions."""
+        svg_bytes = ET.tostring(root)
+        if SVG_LOAD_AVAILABLE:
+            return pyvips.Image.svgload_buffer(svg_bytes)
+        surface = render_svg_to_cairo(svg_bytes, width, height)
+        return cairo_surface_to_vips(surface) if surface else None
+
+    @staticmethod
+    def _lighter_pixels(
+        part_image: pyvips.Image, full_image: pyvips.Image
+    ) -> pyvips.Image:
+        """
+        Takes each pixel from whichever image is lighter on white.
+
+        This drops what other shapes add around a part, but keeps lighter
+        shapes on top of it, such as white text on a black plate.
+        """
+        part_tone, full_tone = (
+            image.flatten(background=255).colourspace("b-w")
+            for image in (part_image, full_image)
+        )
+        return (full_tone > part_tone).ifthenelse(full_image, part_image)
 
 
 SVG_RENDERER = SvgRenderer()

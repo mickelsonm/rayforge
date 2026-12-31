@@ -34,6 +34,7 @@ from .svg_base import SvgImporterBase
 from .svgutil import (
     NO_COLOR_KEY,
     NO_LAYER_KEY,
+    SHAPE_ID_PREFIX,
     extract_layer_manifest,
     filter_svg_layers,
 )
@@ -452,9 +453,9 @@ def _shape_id(
 ) -> str:
     """The id the document gives one path of the file."""
     if path.id:
-        return f"svg-shape-{path.id}"
+        return f"{SHAPE_ID_PREFIX}{path.id}"
     owner = group.id if group is not None else "loose"
-    return f"svg-shape-{owner}-{bucket_index}-{path_index}"
+    return f"{SHAPE_ID_PREFIX}{owner}-{bucket_index}-{path_index}"
 
 
 def _group_node(group: SvgGroup) -> ShapeGroup:

@@ -1,5 +1,6 @@
 import logging
 import warnings
+from collections.abc import Iterator
 from gettext import gettext as _
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -54,6 +55,19 @@ SHAPE_TAGS = {
     "text",
     "image",
 }
+
+# Tags whose content is only drawn where something references it
+DEFINITION_TAGS = {
+    "defs",
+    "symbol",
+    "clipPath",
+    "mask",
+    "marker",
+    "pattern",
+}
+
+# Prefix of the id an imported part gets from its shape in the file
+SHAPE_ID_PREFIX = "svg-shape-"
 
 
 # Register namespaces to prevent ElementTree from mangling them (ns0:tags)
@@ -475,3 +489,40 @@ def filter_svg_layers(data: bytes, visible_layer_ids: list[str]) -> bytes:
         return ET.tostring(root, encoding="utf-8")
     except ET.ParseError:
         return data
+
+
+def _drawn_shapes(
+    parent: ET.Element,
+) -> Iterator[tuple[ET.Element, ET.Element]]:
+    """Yields each directly drawn vector shape with its parent element."""
+    for child in parent:
+        tag = _get_local_tag_name(child)
+        if tag in DEFINITION_TAGS:
+            continue
+        if tag in SHAPE_TAGS - {"text", "image"}:
+            yield parent, child
+        else:
+            yield from _drawn_shapes(child)
+
+
+def keep_only_shape(root: ET.Element, part_id: str) -> bool:
+    """
+    Removes every drawn vector shape except the one a part came from.
+
+    Text and images stay, because they never become parts of their own.
+    The tree is left unchanged if no drawn shape has the part's id, which
+    is the case for shapes the file gives no id. Returns whether any shape
+    was removed.
+    """
+    shape_id = part_id.removeprefix(SHAPE_ID_PREFIX)
+    shapes = list(_drawn_shapes(root))
+    if not any(shape.get("id") == shape_id for _parent, shape in shapes):
+        return False
+    others = [
+        (parent, shape)
+        for parent, shape in shapes
+        if shape.get("id") != shape_id
+    ]
+    for parent, shape in others:
+        parent.remove(shape)
+    return bool(others)

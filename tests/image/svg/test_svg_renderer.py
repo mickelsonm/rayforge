@@ -5,12 +5,14 @@ import numpy as np
 import pytest
 from raygeo.formats.svg.color import ColorAttr
 
+from rayforge.core.doc import Doc
 from rayforge.core.import_spec import ImportSpec
 from rayforge.core.vectorization_spec import (
     LayerSource,
     PassthroughSpec,
     TraceSpec,
 )
+from rayforge.core.workpiece import WorkPiece
 from rayforge.image.svg.importer import SvgImporter
 from rayforge.image.svg.renderer import SvgRenderer
 
@@ -29,6 +31,49 @@ def mock_render_context() -> MagicMock:
     return mock_context
 
 
+# The quadrants (top left, top right, bottom left, bottom right) that the
+# falling line "a" and the rising line "b" cross.
+DIAGONALS = {
+    "a": (True, False, False, True),
+    "b": (False, True, True, False),
+}
+
+
+def import_parts(
+    shapes: bytes, layer_source: LayerSource = LayerSource.LAYERS
+) -> list[WorkPiece]:
+    """Imports black outlined shapes that share one layer."""
+    svg = (
+        b'<svg xmlns="http://www.w3.org/2000/svg" '
+        b'xmlns:xlink="http://www.w3.org/1999/xlink" '
+        b'width="100mm" height="100mm" viewBox="0 0 100 100">'
+        b'<g id="layer" fill="none" stroke="#000000">' + shapes + b"</g></svg>"
+    )
+    result = SvgImporter(svg, Path("parts.svg")).get_doc_items(
+        ImportSpec(PassthroughSpec(layer_source=layer_source))
+    )
+    assert result is not None and result.payload is not None
+    doc = Doc()
+    doc.add_asset(result.payload.source)
+    for item in result.payload.items:
+        doc.add_child(item)
+    return doc.all_workpieces
+
+
+def rendered_pixels(part: WorkPiece) -> np.ndarray:
+    """The BGRA pixels of the part's image at 100 x 100."""
+    surface = part.render_to_pixels(100, 100)
+    assert surface is not None
+    return np.ndarray((100, 100, 4), np.uint8, surface.get_data())
+
+
+def covered_quadrants(part: WorkPiece) -> tuple[bool, ...]:
+    """Which quadrants of the part's rendered image are drawn on."""
+    drawn = rendered_pixels(part)[..., 3] > 100
+    corners = (slice(0, 40), slice(60, 100))
+    return tuple(bool(drawn[y, x].any()) for y in corners for x in corners)
+
+
 class TestSvgRenderer:
     def test_compute_spec_standard_render(
         self, svg_renderer, mock_render_context
@@ -38,6 +83,7 @@ class TestSvgRenderer:
         The spec should be a simple passthrough.
         """
         mock_segment = MagicMock()
+        mock_segment.import_part_id = None
         mock_segment.layer_id = None
         mock_segment.crop_window_px = None
         mock_segment.import_spec.vectorization = PassthroughSpec()
@@ -60,6 +106,7 @@ class TestSvgRenderer:
         for the renderer.
         """
         mock_segment = MagicMock()
+        mock_segment.import_part_id = None
         mock_segment.layer_id = "layer_123"
         mock_segment.crop_window_px = None
         mock_segment.import_spec.vectorization = PassthroughSpec()
@@ -80,6 +127,7 @@ class TestSvgRenderer:
         color so the base image shows only that color's content.
         """
         mock_segment = MagicMock()
+        mock_segment.import_part_id = None
         mock_segment.layer_id = "#ff0000"
         mock_segment.crop_window_px = None
         mock_segment.import_spec.vectorization = PassthroughSpec(
@@ -104,6 +152,7 @@ class TestSvgRenderer:
         'viewbox' kwarg being added for vector cropping.
         """
         mock_segment = MagicMock()
+        mock_segment.import_part_id = None
         mock_segment.layer_id = None
         mock_segment.crop_window_px = (10.0, 20.0, 30.0, 40.0)
         mock_segment.import_spec.vectorization = PassthroughSpec()
@@ -124,6 +173,7 @@ class TestSvgRenderer:
         rendered for tracing.
         """
         mock_segment = MagicMock()
+        mock_segment.import_part_id = None
         mock_segment.layer_id = None
         mock_segment.crop_window_px = (10.0, 20.0, 30.0, 40.0)
         # Key difference: TraceSpec
@@ -178,6 +228,60 @@ class TestSvgRenderer:
         assert has_color(red, (0, 255, 0)) == 0
         assert has_color(green, (0, 255, 0)) > 0
         assert has_color(green, (255, 0, 0)) == 0
+
+    @pytest.mark.parametrize("layer_source", list(LayerSource))
+    def test_part_render_excludes_overlapping_shapes(self, layer_source):
+        """A part shows only its own shape, not others crossing its box."""
+        parts = import_parts(
+            b"""
+            <path id="a" d="M 0,0 L 40,40"/>
+            <path id="b" d="M 0,40 L 40,0"/>
+            """,
+            layer_source,
+        )
+
+        for part in parts:
+            assert covered_quadrants(part) == DIAGONALS[part.name]
+
+    def test_part_render_keeps_a_cloned_shape(self):
+        """A clone has the id of its original and must still be drawn."""
+        parts = import_parts(
+            b"""
+            <path id="a" d="M 0,0 L 40,40"/>
+            <use xlink:href="#a" transform="translate(50,0)"/>
+            """
+        )
+
+        assert len(parts) == 2
+        for part in parts:
+            assert covered_quadrants(part) == DIAGONALS["a"]
+
+    @pytest.mark.parametrize("tone", [255, 128])
+    def test_part_render_keeps_lighter_shapes_on_top(self, tone):
+        """White or gray text on a black plate lightens the plate there."""
+        parts = import_parts(
+            b"""
+            <style>.text { fill: rgb(%d,%d,%d) }</style>
+            <g stroke="none">
+              <rect id="plate" width="40" height="40" fill="#000000"/>
+              <rect id="text" class="text" x="10" y="10"
+                    width="20" height="20"/>
+            </g>
+            """
+            % (tone, tone, tone)
+        )
+        plate = next(part for part in parts if part.name == "plate")
+
+        pixels = rendered_pixels(plate)
+
+        assert pixels[5, 5].tolist() == [0, 0, 0, 255]
+        assert pixels[50, 50].tolist() == [tone, tone, tone, 255]
+
+    def test_part_render_of_a_shape_without_id_is_not_blank(self):
+        """Without an id to look for, the render keeps every shape."""
+        parts = import_parts(b'<path d="M 0,0 L 40,40"/>')
+
+        assert covered_quadrants(parts[0]) == DIAGONALS["a"]
 
     @pytest.mark.parametrize(
         ("layer_source", "active_layer_ids"),
