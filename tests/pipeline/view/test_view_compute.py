@@ -136,20 +136,21 @@ def test_render_workpiece_view_empty_ops():
 
 
 @pytest.mark.parametrize(
-    "x, y, expected_bbox",
+    "start, end, expected_bbox",
     [
-        (5.0, 15.0, (4.75, 5.0, 0.5, 10.0)),
-        (15.0, 5.0, (5.0, 4.75, 10.0, 0.5)),
-        (5.0, 5.0, (4.75, 4.75, 0.5, 0.5)),
+        ((5.0, 5.0), (5.0, 15.0), (4.75, 5.0, 0.5, 10.0)),
+        ((5.0, 5.0), (15.0, 5.0), (5.0, 4.75, 10.0, 0.5)),
+        ((5.0, 5.0), (5.0, 5.0), (4.75, 4.75, 0.5, 0.5)),
+        ((0.0, 0.0), (0.0, 0.0), (-0.25, -0.25, 0.5, 0.5)),
     ],
-    ids=["vertical", "horizontal", "point"],
+    ids=["vertical", "horizontal", "point", "origin"],
 )
-def test_render_workpiece_view_without_extent(x, y, expected_bbox):
+def test_render_workpiece_view_without_extent(start, end, expected_bbox):
     """A toolpath without width or height is still drawn."""
     ops = Ops()
     ops.set_power(1.0)
-    ops.move_to(5.0, 5.0, 0.0)
-    ops.line_to(x, y, 0.0)
+    ops.move_to(start[0], start[1], 0.0)
+    ops.line_to(end[0], end[1], 0.0)
     artifact = WorkPieceArtifact(
         ops=ops,
         is_scalable=True,

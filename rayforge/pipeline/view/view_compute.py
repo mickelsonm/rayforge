@@ -70,7 +70,7 @@ def _get_content_bbox(
 ) -> Rect | None:
     """Calculate the union bounding box of all visual content."""
     rect = artifact.ops.rect(include_travel=show_travel)
-    has_content = rect != (0.0, 0.0, 0.0, 0.0)
+    has_content = artifact.ops.count_cutting() > 0 or any(rect)
 
     if has_content:
         v_x1, v_y1, v_x2, v_y2 = rect
