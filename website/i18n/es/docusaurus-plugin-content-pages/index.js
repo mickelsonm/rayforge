@@ -17,7 +17,7 @@ import {
   mdiBookOpenOutline,
   mdiMapOutline,
 } from '@mdi/js';
-import { tutorials } from '@site/src/data/tutorials';
+import { videos } from '@site/src/data/videos';
 
 function detectOs() {
   if (typeof window === 'undefined') {
@@ -225,44 +225,44 @@ function FeatureCardsSection() {
   );
 }
 
-function TutorialSpotlight() {
+function VideoSpotlight() {
   return (
     <section className={styles.spotlightSection}>
       <div className={styles.spotlightInner}>
         <div className={styles.spotlightHeader}>
           <p className={styles.kicker}>Comunidad</p>
           <h2 className={styles.spotlightTitle}>
-            Tutoriales de usuarios reales
+            Vídeos sobre Rayforge
           </h2>
           <p className={styles.spotlightSubtitle}>
-            Aprende de vídeos creados por usuarios reales de Rayforge. Tu
-            tutorial podría aparecer aquí próximamente.
+            Mira lo que la comunidad crea con Rayforge — tutoriales,
+            comparativas y mucho más. Tu vídeo podría aparecer aquí próximamente.
           </p>
         </div>
 
-        {tutorials.length > 0 ? (
+        {videos.length > 0 ? (
           <div className={styles.spotlightGrid}>
-            {tutorials.map((tutorial) => (
+            {videos.map((video) => (
               <a
-                key={tutorial.id}
-                href={`https://www.youtube.com/watch?v=${tutorial.id}`}
+                key={video.id}
+                href={`https://www.youtube.com/watch?v=${video.id}`}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={styles.spotlightCard}
               >
                 <div className={styles.spotlightThumb}>
                   <img
-                    src={`https://img.youtube.com/vi/${tutorial.id}/hqdefault.jpg`}
-                    alt={tutorial.title}
+                    src={`https://img.youtube.com/vi/${video.id}/hqdefault.jpg`}
+                    alt={video.title}
                     loading="lazy"
                   />
                   <span className={styles.spotlightPlay}>
                     <Icon path={mdiPlayCircleOutline} size={1.4} />
                   </span>
                 </div>
-                <h3 className={styles.spotlightVideoTitle}>{tutorial.title}</h3>
+                <h3 className={styles.spotlightVideoTitle}>{video.title}</h3>
                 <span className={styles.spotlightCreator}>
-                  {tutorial.creator}
+                  {video.creator}
                 </span>
               </a>
             ))}
@@ -274,12 +274,12 @@ function TutorialSpotlight() {
             </div>
             <h3>Este espacio está vacío: sé su primera estrella.</h3>
             <p>
-              Haz un tutorial de Rayforge y lo destacaremos aquí mismo, en la
+              Haz un vídeo sobre Rayforge y lo destacaremos aquí mismo, en la
               página principal, con tu nombre y un enlace a tu canal.
             </p>
             <Link to="/contributing" className={styles.buttonDark}>
               <Icon path={mdiPlayCircleOutline} size={0.85} />
-              <span>Crea el primer tutorial</span>
+              <span>Crea el primer vídeo</span>
             </Link>
           </div>
         )}
@@ -328,7 +328,7 @@ export default function Home() {
 
         <FeatureCardsSection />
 
-        <TutorialSpotlight />
+        <VideoSpotlight />
 
         <CommunitySection />
 
