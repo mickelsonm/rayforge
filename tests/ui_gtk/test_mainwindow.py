@@ -629,6 +629,21 @@ def test_saved_sidebar_width_applies_before_map_handlers(
 
 
 @pytest.mark.ui
+def test_task_bursts_refresh_actions_at_a_limited_rate(app_and_window, mocker):
+    _app, win = app_and_window
+    process_events_for_duration(0.5)
+    refresh = mocker.patch.object(win, "_update_actions_and_ui")
+
+    for _ in range(50):
+        win.on_running_tasks_changed(None, [], 0.0)
+
+    assert refresh.call_count == 1
+    process_events_for_duration(0.5)
+    # One more for the changes that arrived during the pause.
+    assert refresh.call_count == 2
+
+
+@pytest.mark.ui
 def test_part_visibility_hides_only_the_base_image(app_and_window):
     _app, win = app_and_window
     wp = WorkPiece("Hidden part")

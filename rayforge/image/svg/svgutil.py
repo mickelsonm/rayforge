@@ -1,5 +1,6 @@
 import logging
 import warnings
+from functools import lru_cache
 from gettext import gettext as _
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -457,14 +458,23 @@ def filter_svg_layers(data: bytes, visible_layer_ids: list[str]) -> bytes:
     """
     if not data:
         return b""
+    return _filter_svg_layers(data, tuple(visible_layer_ids))
 
+
+# Every part of a layered import renders from the same file and layer, so
+# parsing it once avoids repeating that for hundreds of parts.
+@lru_cache(maxsize=16)
+def _filter_svg_layers(
+    data: bytes, visible_layer_ids: tuple[str, ...]
+) -> bytes:
     try:
         root = ET.fromstring(data)
         elements_to_remove = []
-        keep_orphans = NO_LAYER_KEY in visible_layer_ids
+        layer_ids = list(visible_layer_ids)
+        keep_orphans = NO_LAYER_KEY in layer_ids
 
         for child in root:
-            if not _layer_filter_keeps(child, visible_layer_ids, keep_orphans):
+            if not _layer_filter_keeps(child, layer_ids, keep_orphans):
                 elements_to_remove.append(child)
 
         for elem in elements_to_remove:
