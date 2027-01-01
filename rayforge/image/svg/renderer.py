@@ -142,6 +142,18 @@ class SvgRenderer(Renderer):
         if not data:
             return None
 
+        part_id = kwargs.pop("part_id", None)
+        if part_id:
+            return self._render_part(
+                data,
+                part_id,
+                width=width,
+                height=height,
+                visible_layer_ids=visible_layer_ids,
+                viewbox=viewbox,
+                **kwargs,
+            )
+
         try:
             svg_str = data.decode("utf-8", errors="replace")
             if visible_layer_ids:
@@ -172,21 +184,28 @@ class SvgRenderer(Renderer):
             # non-uniformly scaled objects correctly.
             root.set("style", "overflow: visible")
 
-            full_svg = ET.tostring(root)
-            image = self._load_image(full_svg, width, height)
-            part_id = kwargs.get("part_id")
-            if image and part_id:
-                full_str = full_svg.decode("utf-8")
-                part_str = filter_svg_by_shape(full_str, part_id)
-                if part_str != full_str:
-                    part_image = self._load_image(
-                        part_str.encode("utf-8"), width, height
-                    )
-                    if part_image:
-                        image = self._lighter_pixels(part_image, image)
-            return image
+            return self._load_image(ET.tostring(root), width, height)
         except (pyvips.Error, ET.ParseError, ValueError, TypeError):
             return None
+
+    def _render_part(
+        self, data: bytes, part_id: str, **kwargs
+    ) -> pyvips.Image | None:
+        """
+        Renders only the shape a part came from.
+
+        Shape keys count the drawings of the whole document, so the shape
+        is looked up before the layer or color filter hides any of them.
+        """
+        image = self.render_base_image(data, **kwargs)
+        if not image:
+            return None
+        svg_str = data.decode("utf-8", errors="replace")
+        part_str = filter_svg_by_shape(svg_str, part_id)
+        if part_str == svg_str:
+            return image
+        part_image = self.render_base_image(part_str.encode("utf-8"), **kwargs)
+        return self._lighter_pixels(part_image, image) if part_image else image
 
     @staticmethod
     def _load_image(

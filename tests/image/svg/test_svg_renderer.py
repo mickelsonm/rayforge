@@ -359,6 +359,40 @@ class TestSvgRenderer:
             [DIAGONALS["a"], DIAGONALS["b"]]
         )
 
+    @pytest.mark.parametrize("layer_source", list(LayerSource))
+    @pytest.mark.parametrize(
+        "first",
+        [
+            b'<path d="M 0,0 L 40,40"/>',
+            b'<use xlink:href="#a" transform="translate(0,0)"/>',
+        ],
+        ids=["no-id", "clone"],
+    )
+    def test_part_render_isolates_shapes_of_a_later_layer(
+        self, layer_source, first
+    ):
+        """Shape keys count the drawings of every layer of the file."""
+        parts = import_parts(
+            b"""
+            <path id="a" d="M 0,0 L 40,40"/></g>
+            <g id="first" fill="none" stroke="#ff0000">
+              <path d="M 50,50 L 90,90"/>
+            </g>
+            <g id="second" fill="none" stroke="#0000ff">
+            """
+            + first
+            + b'<path d="M 0,40 L 40,0"/>',
+            layer_source,
+        )
+        by_id = {
+            part.source_segment.import_part_id: part
+            for part in parts
+            if part.source_segment is not None
+        }
+        key = "svg-shape-a#1" if b"use" in first else "svg-shape-#1"
+
+        assert covered_quadrants(by_id[key]) == DIAGONALS["a"]
+
     def test_render_base_image_keeps_the_ungrouped_layer(self, svg_renderer):
         """The ungrouped layer's key selects content outside every group."""
         svg = b"""
