@@ -55,7 +55,6 @@ SHAPE_TAGS = {
     "image",
 }
 
-
 # Register namespaces to prevent ElementTree from mangling them (ns0:tags)
 try:
     ET.register_namespace("", SVG_NS)
@@ -66,6 +65,18 @@ try:
     ET.register_namespace("xlink", "http://www.w3.org/1999/xlink")
 except ValueError:
     pass  # Best effort registration
+
+
+def layer_filter_ids(visible_layer_ids: list[str]) -> list[str]:
+    """The layer ids raygeo's SVG layer filter selects.
+
+    The filter names root-level content outside every named group with
+    the empty string, which the document offers as ``NO_LAYER_KEY``.
+    """
+    return [
+        "" if layer_id == NO_LAYER_KEY else layer_id
+        for layer_id in visible_layer_ids
+    ]
 
 
 def _get_margins_from_data(
@@ -429,49 +440,3 @@ def extract_layer_manifest(data: bytes) -> list[dict[str, Any]]:
         )
 
     return layers
-
-
-def _layer_filter_keeps(
-    child: ET.Element, visible_layer_ids: list[str], keep_orphans: bool
-) -> bool:
-    """Whether a root-level element survives the layer filter."""
-    tag = _get_local_tag_name(child)
-    if tag == "g":
-        layer_id = child.get("id")
-        # If ID exists AND it is NOT in the visible list, remove it.
-        if layer_id:
-            return layer_id in visible_layer_ids
-        return keep_orphans
-    if _is_orphan_element(child):
-        return keep_orphans
-    return True
-
-
-def filter_svg_layers(data: bytes, visible_layer_ids: list[str]) -> bytes:
-    """
-    Returns a modified SVG with only specified top-level groups visible.
-
-    Root-level orphan geometry (shapes and unnamed groups) is kept only
-    when the ``NO_LAYER_KEY`` pseudo-layer is selected, matching the
-    layer-aware vector extraction which never assigns it to a named layer.
-    """
-    if not data:
-        return b""
-
-    try:
-        root = ET.fromstring(data)
-        elements_to_remove = []
-        keep_orphans = NO_LAYER_KEY in visible_layer_ids
-
-        for child in root:
-            if not _layer_filter_keeps(child, visible_layer_ids, keep_orphans):
-                elements_to_remove.append(child)
-
-        for elem in elements_to_remove:
-            root.remove(elem)
-
-        # Registering namespaces at module level helps, but ET.tostring
-        # needs to know we want to preserve the environment.
-        return ET.tostring(root, encoding="utf-8")
-    except ET.ParseError:
-        return data

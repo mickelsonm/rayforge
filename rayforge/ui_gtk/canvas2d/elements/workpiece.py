@@ -274,7 +274,6 @@ class WorkPieceElement(CanvasElement):
         if ppm <= self._rendered_ppm:
             return False
 
-        logger.debug(f"View update for workpiece '{self.data.name}'")
         self._rendered_ppm = ppm
 
         # Note: We do NOT clear self._surface here to prevent flicker.
@@ -1241,9 +1240,6 @@ class WorkPieceElement(CanvasElement):
             visible: True to make the ops visible, False to hide them.
         """
         if self._ops_visibility.get(step_uid, True) != visible:
-            logger.debug(
-                f"Setting ops visibility for step '{step_uid}' to {visible}"
-            )
             self._ops_visibility[step_uid] = visible
             self._composited_dirty = True
             self.mark_dirty(ancestors=True)
@@ -1260,7 +1256,6 @@ class WorkPieceElement(CanvasElement):
         deleted from the workflow.  Must mark the composite dirty so
         the next draw() rebuilds it without the removed step.
         """
-        logger.debug(f"Clearing ops surface for step '{step_uid}'")
         self._remove_ops_surface(step_uid)
         self._composited_dirty = True
         self.mark_dirty(ancestors=True)
@@ -1344,10 +1339,6 @@ class WorkPieceElement(CanvasElement):
         artifact: WorkPieceArtifact,
     ):
         """The thread-safe part of the source artifact ready handler."""
-        logger.debug(
-            f"_on_source_artifact_ready_main_thread called for step "
-            f"'{step.uid}'"
-        )
         if workpiece is not self.data:
             return
 

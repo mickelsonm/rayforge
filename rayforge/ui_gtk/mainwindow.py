@@ -36,6 +36,7 @@ from ..pipeline.artifact import JobArtifact
 from ..pipeline.artifact.encoded import MachineCodeOpMap
 from ..pipeline.artifact.handle import BaseArtifactHandle
 from ..shared.tasker import task_mgr
+from ..shared.util.glib import idle_add
 from ..shared.util.time_format import format_hours_to_hm
 from ..updater import AppUpdateChecker
 from ..usage import get_usage_tracker
@@ -231,9 +232,10 @@ class MainWindow(Adw.ApplicationWindow):
 
         geometry = get_monitor_geometry()
         if geometry:
-            self.set_default_size(
-                int(geometry.width * 0.8), int(geometry.height * 0.8)
-            )
+            # Narrower than about 1280, the bottom panel leaves too little
+            # room for the sidebar, so use that much if the screen has it.
+            width = max(int(geometry.width * 0.8), min(1280, geometry.width))
+            self.set_default_size(width, int(geometry.height * 0.8))
         else:
             self.set_default_size(1100, 800)
 
@@ -602,6 +604,9 @@ class MainWindow(Adw.ApplicationWindow):
         context.machine_mgr.machine_switch_blocked.connect(
             self._on_machine_switch_blocked
         )
+        self._task_refresh_queued = False
+        self._task_refresh_disconnected = False
+        self._latest_tasks: list = []
         task_mgr.tasks_updated.connect(self.on_running_tasks_changed)
         self.needs_homing = (
             config.machine.home_on_start if config.machine else False
@@ -2081,6 +2086,11 @@ class MainWindow(Adw.ApplicationWindow):
             self._update_machines_menu
         )
         task_mgr.tasks_updated.disconnect(self.on_running_tasks_changed)
+        # A refresh that the main loop still has queued must not touch
+        # the window that is going away.
+        self._task_refresh_disconnected = True
+        self._task_refresh_queued = False
+        self._latest_tasks = []
         self._disconnect_machine_signals()
         self.doc_editor.notification_requested.disconnect(
             self._on_editor_notification
@@ -2230,8 +2240,23 @@ class MainWindow(Adw.ApplicationWindow):
         get_context().theme.bind(self)
 
     def on_running_tasks_changed(self, sender, tasks, progress):
+        # A large project reports thousands of task changes while it
+        # loads. Refreshing once per main loop iteration instead of once
+        # per change keeps the window responsive, and the refresh always
+        # sees the latest list.
+        self._latest_tasks = tasks
+        if self._task_refresh_queued:
+            return
+        self._task_refresh_queued = True
+        idle_add(self._apply_task_state)
+
+    def _apply_task_state(self):
+        """Refreshes the actions and the status line for the latest tasks."""
+        self._task_refresh_queued = False
+        if self._task_refresh_disconnected:
+            return
         self._update_actions_and_ui()
-        self._update_status_message(tasks)
+        self._update_status_message(self._latest_tasks)
 
     def _update_status_message(self, tasks):
         if not tasks:
@@ -2284,9 +2309,12 @@ class MainWindow(Adw.ApplicationWindow):
             state = active_machine.device_state
             active_driver = active_machine.driver
             is_dummy = isinstance(active_driver, NoDeviceDriver)
+            # Four of the decisions below ask the same question, and
+            # answering it walks every workflow's targets.
+            can_generate_job = self.doc_editor.pipeline.can_generate_job()
 
             can_export = (
-                self.doc_editor.pipeline.can_generate_job()
+                can_generate_job
                 and not task_mgr.has_tasks()
                 and not self.doc_editor.pipeline.is_data_stale
             )
@@ -2306,7 +2334,7 @@ class MainWindow(Adw.ApplicationWindow):
                 )
             elif not doc.has_workpiece():
                 export_tooltip = _("Add a workpiece to enable export")
-            elif not self.doc_editor.pipeline.can_generate_job():
+            elif not can_generate_job:
                 export_tooltip = _(
                     "Add or enable a processing step to enable export"
                 )
@@ -2359,7 +2387,7 @@ class MainWindow(Adw.ApplicationWindow):
 
             can_frame = (
                 active_machine.can_frame()
-                and self.doc_editor.pipeline.can_generate_job()
+                and can_generate_job
                 and not is_job_or_task_active
             )
             am.get_action("machine-frame").set_enabled(can_frame)
@@ -2381,7 +2409,7 @@ class MainWindow(Adw.ApplicationWindow):
                 not isinstance(active_driver, NoDeviceDriver)
                 and (active_driver and not active_driver.state.error)
                 and conn_status == TransportStatus.CONNECTED
-                and self.doc_editor.pipeline.can_generate_job()
+                and can_generate_job
                 and not is_job_or_task_active
                 and not self.doc_editor.pipeline.is_data_stale
             )

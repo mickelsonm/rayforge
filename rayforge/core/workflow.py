@@ -230,11 +230,16 @@ class Workflow(DocItem, VisibleMixin, ABC):
         same parts as an individual uid yields each part once.
         """
         doc = self.doc
-        if doc is None:
+        targets = list(uids)
+        if doc is None or not targets:
             return []
+        # One walk resolves every target. Looking each one up on its own
+        # walks the document once per target, which is what made the
+        # action bar and the canvas slow on documents with many parts.
+        by_uid = {item.uid: item for item in doc.get_descendants()}
         workpieces: list[WorkPiece] = []
-        for uid in uids:
-            item = doc.find_descendant_by_uid(uid)
+        for uid in targets:
+            item = by_uid.get(uid)
             if isinstance(item, Group):
                 workpieces.extend(item.all_workpieces)
             elif isinstance(item, WorkPiece):

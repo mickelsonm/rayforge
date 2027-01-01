@@ -7,6 +7,7 @@ from typing import ClassVar
 from raygeo.formats.svg import (
     GroupKey,
     SvgGroup,
+    filter_svg_by_layer,
     svg_string_to_geometries,
     svg_string_to_geometries_by_color,
     svg_string_to_geometry_by_color,
@@ -35,7 +36,7 @@ from .svgutil import (
     NO_COLOR_KEY,
     NO_LAYER_KEY,
     extract_layer_manifest,
-    filter_svg_layers,
+    layer_filter_ids,
 )
 
 logger = logging.getLogger(__name__)
@@ -279,11 +280,11 @@ class SvgVectorImporter(SvgImporterBase):
 
     def _orphan_geometry(self, svg_str: str) -> Geometry:
         """Merged geometry of root-level content outside any named layer."""
-        orphan_svg = filter_svg_layers(svg_str.encode("utf-8"), [NO_LAYER_KEY])
+        orphan_svg = filter_svg_by_layer(
+            svg_str, layer_filter_ids([NO_LAYER_KEY])
+        )
         geo = Geometry()
-        for g in svg_string_to_geometries(
-            orphan_svg.decode("utf-8"), 1.0, 1.0
-        ):
+        for g in svg_string_to_geometries(orphan_svg, 1.0, 1.0):
             geo.extend(g)
         return geo
 
@@ -396,11 +397,11 @@ def _cover_group(
 ) -> list[str | None]:
     """Record a group's coverage and return the layers below it."""
     covering: list[str | None] = []
-    for bucket_index, (key, paths) in enumerate(group.buckets):
-        for path_index, path in enumerate(paths):
+    for key, paths in group.buckets:
+        for path in paths:
             if path.geometry.is_empty():
                 continue
-            shape_id = _shape_id(group, bucket_index, path_index, path)
+            shape_id = path.key
             if color_attr is None:
                 keys: list[str | None] = [_layer_key(key)]
             else:
@@ -430,31 +431,18 @@ def _shape_nodes(group: SvgGroup) -> list[Shape]:
     part rather than being merged with the paths beside it.
     """
     shapes: list[Shape] = []
-    for bucket_index, (_key, paths) in enumerate(group.buckets):
-        for path_index, path in enumerate(paths):
+    for _key, paths in group.buckets:
+        for path in paths:
             if path.geometry.is_empty():
                 continue
             shapes.append(
                 Shape(
-                    shape_id=_shape_id(group, bucket_index, path_index, path),
+                    shape_id=path.key,
                     geometry=path.geometry,
                     name=path.label or None,
                 )
             )
     return shapes
-
-
-def _shape_id(
-    group: SvgGroup | None,
-    bucket_index: int,
-    path_index: int,
-    path,
-) -> str:
-    """The id the document gives one path of the file."""
-    if path.id:
-        return f"svg-shape-{path.id}"
-    owner = group.id if group is not None else "loose"
-    return f"svg-shape-{owner}-{bucket_index}-{path_index}"
 
 
 def _group_node(group: SvgGroup) -> ShapeGroup:

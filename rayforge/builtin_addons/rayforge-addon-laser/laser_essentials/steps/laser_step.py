@@ -141,6 +141,13 @@ class LaserStep(Step):
         )
 
     @classmethod
+    def recipe_value(cls, key: str, value: Any) -> Any:
+        """Serialize enum-backed attributes for recipe storage."""
+        if key == "power_mode" and isinstance(value, PowerMode):
+            return value.name
+        return super().recipe_value(key, value)
+
+    @classmethod
     def recipe_varset_groups(cls) -> list[tuple[str, VarSet]]:
         """Split into a "Laser" group (inherited process settings) and a
         "Step Settings" group (attributes the concrete step adds)."""
