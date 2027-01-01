@@ -595,6 +595,7 @@ class MainWindow(Adw.ApplicationWindow):
         context.machine_mgr.machine_updated.connect(self._update_machines_menu)
         self._task_refresh_id = 0
         self._task_refresh_pending = False
+        self._task_refresh_tasks = []
         task_mgr.tasks_updated.connect(self.on_running_tasks_changed)
         self.needs_homing = (
             config.machine.home_on_start if config.machine else False
@@ -2064,6 +2065,7 @@ class MainWindow(Adw.ApplicationWindow):
         if self._task_refresh_id:
             GLib.source_remove(self._task_refresh_id)
             self._task_refresh_id = 0
+        self._task_refresh_tasks = []
         self._disconnect_machine_signals()
         self.doc_editor.notification_requested.disconnect(
             self._on_editor_notification
@@ -2213,12 +2215,13 @@ class MainWindow(Adw.ApplicationWindow):
         get_context().theme.bind(self)
 
     def on_running_tasks_changed(self, sender, tasks, progress):
-        self._update_status_message(tasks)
         # A large project reports thousands of task changes while it loads,
         # and refreshing actions walks the whole document, so limit the rate.
         if self._task_refresh_id:
             self._task_refresh_pending = True
+            self._task_refresh_tasks = tasks
             return
+        self._update_status_message(tasks)
         self._update_actions_and_ui()
         self._task_refresh_id = GLib.timeout_add(100, self._on_task_refresh)
 
@@ -2227,6 +2230,9 @@ class MainWindow(Adw.ApplicationWindow):
             self._task_refresh_id = 0
             return GLib.SOURCE_REMOVE
         self._task_refresh_pending = False
+        tasks = self._task_refresh_tasks
+        self._task_refresh_tasks = []
+        self._update_status_message(tasks)
         self._update_actions_and_ui()
         return GLib.SOURCE_CONTINUE
 

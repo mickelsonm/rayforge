@@ -3,6 +3,7 @@ from xml.etree import ElementTree as ET
 import pytest
 
 # Assuming the file structure allows this import
+from rayforge.image.svg import svgutil
 from rayforge.image.svg.svgutil import (
     MM_PER_PX,
     NO_LAYER_KEY,
@@ -12,6 +13,7 @@ from rayforge.image.svg.svgutil import (
     trim_svg,
 )
 from rayforge.image.util import parse_length
+from rayforge.shared.util.cache import LruCache
 
 # --- Test Data Fixtures ---
 
@@ -221,6 +223,50 @@ class TestExtractLayerManifest:
 
 
 class TestFilterSvgLayers:
+    def test_cache_reuses_results_and_evicts_by_bytes(
+        self, monkeypatch, mocker
+    ):
+        data = b'<svg><g id="a"/></svg>'
+        other = b'<svg><g id="b"/></svg>'
+        budget = 2 * len(data) + 20
+        cache: LruCache[tuple[bytes, tuple[str, ...]], tuple[bytes, bytes]] = (
+            LruCache(
+                max_entries=16,
+                max_bytes=budget,
+                sizeof=lambda entry: len(entry[0]) + len(entry[1]),
+            )
+        )
+        monkeypatch.setattr(svgutil, "_SVG_LAYER_CACHE_MAX_BYTES", budget)
+        monkeypatch.setattr(svgutil, "_svg_layer_cache", cache)
+        parse = mocker.spy(svgutil, "_filter_svg_layers")
+
+        first = filter_svg_layers(data, ["a"])
+        assert filter_svg_layers(data, ["a"]) == first
+        assert parse.call_count == 1
+        filter_svg_layers(other, ["b"])
+        assert cache.nbytes <= budget
+        assert filter_svg_layers(data, ["a"]) == first
+        assert parse.call_count == 3
+
+    def test_oversized_svg_is_not_cached(self, monkeypatch, mocker):
+        data = b'<svg><g id="a"/></svg>'
+        budget = len(data)
+        cache: LruCache[tuple[bytes, tuple[str, ...]], tuple[bytes, bytes]] = (
+            LruCache(
+                max_entries=16,
+                max_bytes=budget,
+                sizeof=lambda entry: len(entry[0]) + len(entry[1]),
+            )
+        )
+        monkeypatch.setattr(svgutil, "_SVG_LAYER_CACHE_MAX_BYTES", budget)
+        monkeypatch.setattr(svgutil, "_svg_layer_cache", cache)
+        parse = mocker.spy(svgutil, "_filter_svg_layers")
+
+        first = filter_svg_layers(data, ["a"])
+        assert filter_svg_layers(data, ["a"]) == first
+        assert parse.call_count == 2
+        assert len(cache) == 0
+
     def test_named_layer_drops_orphan_geometry(self, svg_orphan_data: bytes):
         filtered = filter_svg_layers(svg_orphan_data, ["layer1"])
         root = ET.fromstring(filtered)

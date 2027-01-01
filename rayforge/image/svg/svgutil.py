@@ -1,6 +1,5 @@
 import logging
 import warnings
-from functools import lru_cache
 from gettext import gettext as _
 from typing import Any
 from xml.etree import ElementTree as ET
@@ -15,6 +14,7 @@ from raygeo.formats.svg.length import parse_svg_length, svg_length_to_mm
 from raygeo.formats.svg.metadata import extract_svg_metadata
 from raygeo.geo.types import Rect
 
+from ...shared.util.cache import LruCache
 from .svg_fallback import (
     SVG_LOAD_AVAILABLE,
     cairo_surface_to_vips,
@@ -42,6 +42,17 @@ NO_LAYER_KEY: str = "_no_layer"
 
 INKSCAPE_NS = "http://www.inkscape.org/namespaces/inkscape"
 SVG_NS = "http://www.w3.org/2000/svg"
+
+# Every part of a layered import renders from the same file and layer, so
+# parsing it once avoids repeating that for hundreds of parts.
+_SVG_LAYER_CACHE_MAX_BYTES = 32 * 1024 * 1024
+_svg_layer_cache: LruCache[
+    tuple[bytes, tuple[str, ...]], tuple[bytes, bytes]
+] = LruCache(
+    max_entries=16,
+    max_bytes=_SVG_LAYER_CACHE_MAX_BYTES,
+    sizeof=lambda entry: len(entry[0]) + len(entry[1]),
+)
 
 # Tags that represent vector geometry
 SHAPE_TAGS = {
@@ -458,12 +469,16 @@ def filter_svg_layers(data: bytes, visible_layer_ids: list[str]) -> bytes:
     """
     if not data:
         return b""
-    return _filter_svg_layers(data, tuple(visible_layer_ids))
+    key = (data, tuple(visible_layer_ids))
+    cached = _svg_layer_cache.get(key)
+    if cached is not None:
+        return cached[1]
+    filtered = _filter_svg_layers(data, key[1])
+    if len(data) + len(filtered) <= _SVG_LAYER_CACHE_MAX_BYTES:
+        _svg_layer_cache.put(key, (data, filtered))
+    return filtered
 
 
-# Every part of a layered import renders from the same file and layer, so
-# parsing it once avoids repeating that for hundreds of parts.
-@lru_cache(maxsize=16)
 def _filter_svg_layers(
     data: bytes, visible_layer_ids: tuple[str, ...]
 ) -> bytes:

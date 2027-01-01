@@ -636,18 +636,31 @@ def test_task_bursts_refresh_actions_at_a_limited_rate(app_and_window, mocker):
         GLib.source_remove(win._task_refresh_id)
         win._task_refresh_id = 0
     win._task_refresh_pending = False
+    win._task_refresh_tasks = []
     refresh = mocker.patch.object(win, "_update_actions_and_ui")
+    status = mocker.patch.object(win, "_update_status_message")
+    timeout = mocker.patch.object(GLib, "timeout_add", return_value=12345)
 
     # The timer is stepped by hand, so no main loop timing is involved.
+    win.on_running_tasks_changed(None, ["first"], 0.0)
     for _ in range(50):
-        win.on_running_tasks_changed(None, [], 0.0)
+        win.on_running_tasks_changed(None, ["intermediate"], 0.0)
+    win.on_running_tasks_changed(None, ["latest"], 0.0)
     assert refresh.call_count == 1
+    status.assert_called_once_with(["first"])
+    timeout.assert_called_once_with(100, win._on_task_refresh)
 
     # One more refresh covers the changes that arrived during the pause.
     assert win._on_task_refresh() == GLib.SOURCE_CONTINUE
     assert refresh.call_count == 2
+    status.assert_called_with(["latest"])
+
+    win.on_running_tasks_changed(None, [], 1.0)
+    assert win._on_task_refresh() == GLib.SOURCE_CONTINUE
+    status.assert_called_with([])
+    assert status.call_count == 3
     assert win._on_task_refresh() == GLib.SOURCE_REMOVE
-    assert refresh.call_count == 2
+    assert refresh.call_count == 3
 
 
 @pytest.mark.ui
