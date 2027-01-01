@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 from raygeo.ops import Ops
 
 from rayforge.core.color import ColorSet, hex_to_rgba
@@ -132,6 +133,42 @@ def test_render_workpiece_view_empty_ops():
 
     result = render_workpiece_view_in_process(artifact, context)
     assert result is None
+
+
+@pytest.mark.parametrize(
+    "x, y, expected_bbox",
+    [
+        (5.0, 15.0, (4.75, 5.0, 0.5, 10.0)),
+        (15.0, 5.0, (5.0, 4.75, 10.0, 0.5)),
+    ],
+    ids=["vertical", "horizontal"],
+)
+def test_render_workpiece_view_straight_line(x, y, expected_bbox):
+    """A line without width or height is still drawn."""
+    ops = Ops()
+    ops.set_power(1.0)
+    ops.move_to(5.0, 5.0, 0.0)
+    ops.line_to(x, y, 0.0)
+    artifact = WorkPieceArtifact(
+        ops=ops,
+        is_scalable=True,
+        generation_size=(20.0, 20.0),
+        generation_id=0,
+    )
+    color_set = create_test_color_set({"cut": ("#000", "#F00")})
+    context = RenderContext(
+        pixels_per_mm=(2.0, 2.0),
+        show_travel_moves=False,
+        margin_px=5,
+        color_set_dict=color_set.to_dict(),
+    )
+
+    result = render_workpiece_view_in_process(artifact, context)
+
+    assert result is not None
+    bitmap, bbox, _wp_size = result
+    assert bbox == pytest.approx(expected_bbox)
+    assert bitmap[..., 3].any()
 
 
 def test_render_workpiece_view_travel_moves_shown():
