@@ -3,7 +3,11 @@ import warnings
 from typing import TYPE_CHECKING, Optional
 from xml.etree import ElementTree as ET
 
-from raygeo.formats.svg import filter_svg_by_color
+from raygeo.formats.svg import (
+    filter_svg_by_color,
+    filter_svg_by_layer,
+    filter_svg_by_shape,
+)
 from raygeo.formats.svg.color import ColorAttr
 from raygeo.geo.types import Rect
 
@@ -14,7 +18,7 @@ from .svg_fallback import (
     cairo_surface_to_vips,
     render_svg_to_cairo,
 )
-from .svgutil import filter_svg_layers
+from .svgutil import layer_filter_ids
 
 with warnings.catch_warnings():
     warnings.simplefilter("ignore", DeprecationWarning)
@@ -39,7 +43,8 @@ class SvgRenderer(Renderer):
     ) -> "RenderSpecification":
         """
         Calculates the render specification for an SVG source. This method
-        populates the kwargs with `viewbox` or `visible_layer_ids` as needed.
+        populates the kwargs with `viewbox`, `visible_layer_ids` or `part_id`
+        as needed.
         """
         kwargs = {}
         target_width, target_height = target_size
@@ -60,6 +65,11 @@ class SvgRenderer(Renderer):
                     kwargs["color_attr"] = spec.color_attr
                 else:
                     kwargs["visible_layer_ids"] = [segment.layer_id]
+
+            # Parts of the same layer can overlap, so the render is also
+            # narrowed down to the shape the part was imported from.
+            if segment.import_part_id:
+                kwargs["part_id"] = segment.import_part_id
 
             # Handle viewbox cropping for direct vector imports
             if segment.crop_window_px:
@@ -125,28 +135,40 @@ class SvgRenderer(Renderer):
         Renders raw SVG data to a pyvips Image by setting its pixel dimensions.
         Expects data to be pre-trimmed for content.
         Can optionally filter by layer IDs if 'visible_layer_ids' is passed.
+        Can optionally keep a single shape if 'part_id' is passed.
         Can optionally override the viewBox if 'viewbox' is passed
         (x, y, w, h).
         """
         if not data:
             return None
 
-        render_data = data
-        if visible_layer_ids:
-            render_data = filter_svg_layers(data, visible_layer_ids)
-        elif kwargs.get("color_key"):
-            render_data = filter_svg_by_color(
-                data.decode("utf-8", errors="replace"),
-                kwargs["color_key"],
-                kwargs.get("color_attr") or ColorAttr.ANY,
-            ).encode("utf-8")
-
-        if not render_data:
-            return None
+        part_id = kwargs.pop("part_id", None)
+        if part_id:
+            return self._render_part(
+                data,
+                part_id,
+                width=width,
+                height=height,
+                visible_layer_ids=visible_layer_ids,
+                viewbox=viewbox,
+                **kwargs,
+            )
 
         try:
+            svg_str = data.decode("utf-8", errors="replace")
+            if visible_layer_ids:
+                svg_str = filter_svg_by_layer(
+                    svg_str, layer_filter_ids(visible_layer_ids)
+                )
+            elif kwargs.get("color_key"):
+                svg_str = filter_svg_by_color(
+                    svg_str,
+                    kwargs["color_key"],
+                    kwargs.get("color_attr") or ColorAttr.ANY,
+                )
+
             # Modify SVG dimensions for the loader to render at target size
-            root = ET.fromstring(render_data)
+            root = ET.fromstring(svg_str)
             root.set("width", f"{width}px")
             root.set("height", f"{height}px")
             root.set("preserveAspectRatio", "none")
@@ -162,21 +184,55 @@ class SvgRenderer(Renderer):
             # non-uniformly scaled objects correctly.
             root.set("style", "overflow: visible")
 
-            svg_bytes = ET.tostring(root)
-
-            if SVG_LOAD_AVAILABLE:
-                image = pyvips.Image.svgload_buffer(svg_bytes)
-            else:
-                surface = render_svg_to_cairo(svg_bytes, width, height)
-                if not surface:
-                    return None
-                image = cairo_surface_to_vips(surface)
-                if not image:
-                    return None
-
-            return image
+            return self._load_image(ET.tostring(root), width, height)
         except (pyvips.Error, ET.ParseError, ValueError, TypeError):
             return None
+
+    def _render_part(
+        self, data: bytes, part_id: str, **kwargs
+    ) -> pyvips.Image | None:
+        """
+        Renders only the shape a part came from.
+
+        Shape keys count the drawings of the whole document, so the shape
+        is looked up before the layer or color filter hides any of them.
+        """
+        image = self.render_base_image(data, **kwargs)
+        if not image:
+            return None
+        svg_str = data.decode("utf-8", errors="replace")
+        part_str = filter_svg_by_shape(svg_str, part_id)
+        if part_str == svg_str:
+            return image
+        part_image = self.render_base_image(part_str.encode("utf-8"), **kwargs)
+        return self._lighter_pixels(part_image, image) if part_image else image
+
+    @staticmethod
+    def _load_image(
+        svg_bytes: bytes, width: int, height: int
+    ) -> pyvips.Image | None:
+        """Rasterizes SVG data at its own pixel dimensions."""
+        if SVG_LOAD_AVAILABLE:
+            return pyvips.Image.svgload_buffer(svg_bytes)
+        surface = render_svg_to_cairo(svg_bytes, width, height)
+        return cairo_surface_to_vips(surface) if surface else None
+
+    @staticmethod
+    def _lighter_pixels(
+        part_image: pyvips.Image, full_image: pyvips.Image
+    ) -> pyvips.Image:
+        """
+        Takes each pixel from whichever image is lighter on white.
+
+        This drops what other shapes add around a part, but keeps lighter
+        shapes on top of it, such as white text on a black plate. It never
+        makes a part darker, so a darker shape on top of it is dropped.
+        """
+        part_tone, full_tone = (
+            image.flatten(background=255).colourspace("b-w")
+            for image in (part_image, full_image)
+        )
+        return (full_tone > part_tone).ifthenelse(full_image, part_image)
 
 
 SVG_RENDERER = SvgRenderer()
