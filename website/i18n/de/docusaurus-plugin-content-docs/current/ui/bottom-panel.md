@@ -174,6 +174,9 @@ Zeigt die Position des Laserkopfes im aktiven Koordinatensystem:
 - Aktualisiert sich in Echtzeit beim Joggen oder Ausführen von Aufträgen
 - Format: X-, Y-, Z-Werte in Millimetern
 
+Bei einer Maschine mit Treiber wird die Position bei getrennter Verbindung als unbekannt angezeigt.
+Die Anzeige wird bei einer Änderung des Verbindungsstatus aktualisiert.
+
 Mit aktiviertem [Shop-Modus](settings.md#erscheinungsbild) in den Anwendungseinstellungen wechselt
 der gesamte Steuerungs-Tab zu einer touchfreundlichen Bedienoberfläche — große Positionsanzeigen pro
 Achse mit Null-Tasten, Offsets, Geschwindigkeits-/Schrittweiten-Stepper und übergroße Jog- und
