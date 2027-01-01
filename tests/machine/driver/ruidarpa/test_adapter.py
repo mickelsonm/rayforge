@@ -125,19 +125,43 @@ async def _run_connect_cycle(adapter: RuidaRPAAdapter, condition):
 @pytest.mark.parametrize(
     "adapter_pair", [DIRECT_MODE], ids=["direct"], indirect=True
 )
-async def test_recovery_marker_blocks_automatic_reconnect(adapter_pair):
+@pytest.mark.parametrize("reason", ["recovery", "lease"])
+async def test_upload_guard_error_stops_reconnect(
+    adapter_pair, reason, tmp_path, mocker
+):
     adapter, backend = adapter_pair
     guard = rpa_adapter.upload_guard
+    other = UploadGuard(tmp_path)
     owner = object()
-    token = guard.connect(owner)
-    guard.begin(owner, token, "192.0.2.1", "TEST")
-    guard.finish(owner, safe=False)
-    guard.disconnect(owner)
+    if reason == "recovery":
+        token = guard.connect(owner)
+        guard.begin(owner, token, "192.0.2.1", "TEST")
+        guard.finish(owner, safe=False)
+        guard.disconnect(owner)
+        expected = "requires recovery"
+    else:
+        other.connect(owner)
+        expected = "Another Rayforge process"
 
-    await _run_connect_cycle(adapter, lambda: backend.stop.called)
+    connect = mocker.spy(guard, "connect")
+    status = Mock()
+    adapter.connection_status_changed.connect(status, weak=False)
+    try:
+        await adapter._connect_implementation()
+        assert adapter._connection_task is not None
+        await asyncio.wait_for(adapter._connection_task, timeout=2.0)
+    finally:
+        other.disconnect(owner)
+        adapter.connection_status_changed.disconnect(status)
 
+    assert connect.call_count == 1
     backend.start.assert_not_called()
-    assert guard.requires_recovery()
+    assert not adapter._keep_running
+    assert any(
+        event.kwargs.get("status") == TransportStatus.ERROR
+        and expected in event.kwargs.get("message", "")
+        for event in status.call_args_list
+    )
 
 
 @pytest.mark.asyncio

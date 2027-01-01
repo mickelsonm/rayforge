@@ -52,7 +52,10 @@ from rayforge.machine.driver.driver import (
     PWMParams,
     ZHomingMode,
 )
-from rayforge.machine.driver.ruidarpa.rd_upload_guard import upload_guard
+from rayforge.machine.driver.ruidarpa.rd_upload_guard import (
+    UploadGuardError,
+    upload_guard,
+)
 from rayforge.machine.driver.ruidarpa.rpa_direct_driver import RpaDirectDriver
 from rayforge.machine.driver.ruidarpa.rpa_encoder import (
     DEFAULT_IMAGE_POWER_BIAS,
@@ -867,6 +870,8 @@ class RuidaRPAAdapter(Driver):
                 self._is_connected = False
                 break
             except Exception as e:  # noqa: BLE001
+                if isinstance(e, UploadGuardError):
+                    self._keep_running = False
                 if not self._unreachable_warned:
                     self._unreachable_warned = True
                     if self._tui_mode:
