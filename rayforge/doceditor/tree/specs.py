@@ -40,6 +40,17 @@ _FEATURE_LABELS = {
 }
 
 
+RowKey = tuple[str, str, str | None]
+
+
+def target_row_parts(key: RowKey) -> tuple[str, str] | None:
+    """Returns ``(target_uid, step_uid)`` if *key* names a target row."""
+    kind, uid, parent_uid = key
+    if kind != "target" or parent_uid is None:
+        return None
+    return uid, parent_uid
+
+
 @dataclass(frozen=True)
 class NodeSpec:
     """One row of a tree.
@@ -85,7 +96,7 @@ class NodeSpec:
     add_tooltip: str = ""
 
     @property
-    def key(self) -> tuple[str, str, str | None]:
+    def key(self) -> RowKey:
         """The row's identity across rebuilds."""
         return (self.kind, self.uid, self.parent_uid)
 

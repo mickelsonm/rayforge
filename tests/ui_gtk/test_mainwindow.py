@@ -433,6 +433,211 @@ def test_delete_on_second_step_row_removes_that_assignment(app_and_window):
     assert second.target_uids == []
 
 
+def _target_row_for(tree, step, part):
+    return next(
+        row
+        for row in tree.rows()
+        if isinstance(row, TargetNode)
+        and row.spec.parent_uid == step.uid
+        and row.spec.uid == part.uid
+    )
+
+
+def _setup_step_with_parts(win, names):
+    doc = win.doc_editor.doc
+    workflow = doc.workflows[0]
+    parts = [WorkPiece(name) for name in names]
+    for part in parts:
+        doc.add_child(part)
+    step = Step(typelabel="Contour", name="Cut")
+    step.set_target_uids([part.uid for part in parts])
+    workflow.add_step(step)
+    tree = win.sidebar.tree
+    tree.expand(workflow.uid)
+    tree.expand(step.uid)
+    process_events_for_duration(0.3)
+    return doc, workflow, step, parts, tree
+
+
+def _invoke_remove_from_step(row):
+    action = next(
+        item[1]
+        for item in row.menu_items()
+        if not isinstance(item, CheckMenuItem)
+        and item[0] == "Remove from Step"
+    )
+    action()
+    process_events_for_duration(0.2)
+
+
+@pytest.mark.ui
+def test_delete_on_selected_step_targets_removes_assignments(app_and_window):
+    _app, win = app_and_window
+    doc, _wf, step, (a, b, c), tree = _setup_step_with_parts(
+        win, ("A", "B", "C")
+    )
+    tree.on_row_activated(_target_row_for(tree, step, a).spec)
+    tree.on_row_activated(_target_row_for(tree, step, b).spec, toggle=True)
+    win.on_menu_remove(None, None)
+    assert all(part in doc.content_items for part in (a, b, c))
+    assert step.target_uids == [c.uid]
+
+    win.doc_editor.history_manager.undo()
+    assert step.target_uids == [a.uid, b.uid, c.uid]
+
+    tree.on_row_activated(_target_row_for(tree, step, a).spec)
+    tree.on_row_activated(_target_row_for(tree, step, c).spec, extend=True)
+    assert tree.selected_target_uids(step.uid) == {a.uid, b.uid, c.uid}
+    win.on_menu_remove(None, None)
+    assert all(part in doc.content_items for part in (a, b, c))
+    assert step.target_uids == []
+
+
+@pytest.mark.ui
+def test_remove_from_step_menu_respects_selection(app_and_window):
+    _app, win = app_and_window
+    doc, _wf, step, (a, b, c), tree = _setup_step_with_parts(
+        win, ("A", "B", "C")
+    )
+    tree.on_row_activated(_target_row_for(tree, step, a).spec)
+    tree.on_row_activated(_target_row_for(tree, step, b).spec, toggle=True)
+    _invoke_remove_from_step(_target_row_for(tree, step, c))
+    assert step.target_uids == [a.uid, b.uid]
+
+    win.doc_editor.history_manager.undo()
+    tree.on_row_activated(_target_row_for(tree, step, a).spec)
+    tree.on_row_activated(_target_row_for(tree, step, b).spec, toggle=True)
+    _invoke_remove_from_step(_target_row_for(tree, step, b))
+    assert all(part in doc.content_items for part in (a, b, c))
+    assert step.target_uids == [c.uid]
+
+
+@pytest.mark.ui
+def test_delete_on_selected_targets_across_steps_and_mixed(app_and_window):
+    _app, win = app_and_window
+    doc, workflow, first, (a, b), tree = _setup_step_with_parts(
+        win, ("A", "B")
+    )
+    second = Step(typelabel="Contour", name="Second")
+    first.set_target_uids([a.uid])
+    second.set_target_uids([b.uid])
+    workflow.add_step(second)
+    tree.expand(second.uid)
+    process_events_for_duration(0.3)
+
+    part_a_row = tree.find_row(a.uid)
+    assert part_a_row is not None
+    tree.on_row_activated(part_a_row.spec, row=part_a_row)
+    tree.on_row_activated(_target_row_for(tree, second, b).spec, toggle=True)
+    assert win.sidebar.remove_selected_target_assignment() is False
+
+    tree.on_row_activated(_target_row_for(tree, first, a).spec)
+    tree.on_row_activated(_target_row_for(tree, second, b).spec, toggle=True)
+    win.on_menu_remove(None, None)
+    assert a in doc.content_items and b in doc.content_items
+    assert first.target_uids == [] and second.target_uids == []
+    win.doc_editor.history_manager.undo()
+    assert first.target_uids == [a.uid] and second.target_uids == [b.uid]
+
+
+@pytest.mark.ui
+def test_menu_remove_undo_then_delete_keeps_parts(app_and_window):
+    _app, win = app_and_window
+    doc, _wf, step, (a, b, c), tree = _setup_step_with_parts(
+        win, ("A", "B", "C")
+    )
+    tree.on_row_activated(_target_row_for(tree, step, a).spec)
+    tree.on_row_activated(_target_row_for(tree, step, b).spec, toggle=True)
+    _invoke_remove_from_step(_target_row_for(tree, step, b))
+    assert step.target_uids == [c.uid]
+
+    win.doc_editor.history_manager.undo()
+    process_events_for_duration(0.2)
+    assert step.target_uids == [a.uid, b.uid, c.uid]
+
+    # Do not re-click: Delete must still resolve the target rows.
+    win.on_elements_deleted(win.surface, win.surface.get_selected_elements())
+    assert all(part in doc.content_items for part in (a, b, c))
+    assert step.target_uids == [c.uid]
+    assert win.doc_editor.history_manager.undo_stack[-1].name == (
+        "Remove from Step"
+    )
+
+    # A repeated Delete while those target keys remain selected is a no-op.
+    win.on_elements_deleted(win.surface, win.surface.get_selected_elements())
+    assert all(part in doc.content_items for part in (a, b, c))
+    assert step.target_uids == [c.uid]
+
+
+@pytest.mark.ui
+def test_delete_key_undo_then_delete_keeps_parts(app_and_window):
+    _app, win = app_and_window
+    doc, _wf, step, (a, b, c), tree = _setup_step_with_parts(
+        win, ("A", "B", "C")
+    )
+    tree.on_row_activated(_target_row_for(tree, step, a).spec)
+    tree.on_row_activated(_target_row_for(tree, step, b).spec, toggle=True)
+    win.on_elements_deleted(win.surface, win.surface.get_selected_elements())
+    assert all(part in doc.content_items for part in (a, b, c))
+    assert step.target_uids == [c.uid]
+    assert win.doc_editor.history_manager.undo_stack[-1].name == (
+        "Remove from Step"
+    )
+
+    win.doc_editor.history_manager.undo()
+    process_events_for_duration(0.2)
+    assert step.target_uids == [a.uid, b.uid, c.uid]
+
+    win.on_elements_deleted(win.surface, win.surface.get_selected_elements())
+    assert all(part in doc.content_items for part in (a, b, c))
+    assert step.target_uids == [c.uid]
+
+
+@pytest.mark.ui
+def test_same_part_under_two_steps_shift_select_removes_both(app_and_window):
+    _app, win = app_and_window
+    doc, workflow, first, (a,), tree = _setup_step_with_parts(win, ("A",))
+    second = Step(typelabel="Contour", name="Second")
+    second.set_target_uids([a.uid])
+    workflow.add_step(second)
+    tree.expand(second.uid)
+    process_events_for_duration(0.3)
+
+    tree.on_row_activated(_target_row_for(tree, first, a).spec)
+    tree.on_row_activated(_target_row_for(tree, second, a).spec, extend=True)
+    assert tree.selected_target_uids(first.uid) == {a.uid}
+    assert tree.selected_target_uids(second.uid) == {a.uid}
+
+    win.on_elements_deleted(win.surface, win.surface.get_selected_elements())
+    assert a in doc.content_items
+    assert first.target_uids == [] and second.target_uids == []
+
+    win.doc_editor.history_manager.undo()
+    assert first.target_uids == [a.uid] and second.target_uids == [a.uid]
+
+
+@pytest.mark.ui
+def test_remove_from_step_menu_with_cross_step_selection(app_and_window):
+    _app, win = app_and_window
+    doc, workflow, first, (a, b), tree = _setup_step_with_parts(
+        win, ("A", "B")
+    )
+    second = Step(typelabel="Contour", name="Second")
+    first.set_target_uids([a.uid])
+    second.set_target_uids([b.uid])
+    workflow.add_step(second)
+    tree.expand(second.uid)
+    process_events_for_duration(0.3)
+
+    tree.on_row_activated(_target_row_for(tree, first, a).spec)
+    tree.on_row_activated(_target_row_for(tree, second, b).spec, toggle=True)
+    _invoke_remove_from_step(_target_row_for(tree, first, a))
+
+    assert a in doc.content_items and b in doc.content_items
+    assert first.target_uids == []
+    assert second.target_uids == [b.uid]
+
+
 @pytest.mark.ui
 def test_part_delete_request_removes_the_part(app_and_window):
     _app, win = app_and_window

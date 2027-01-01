@@ -58,9 +58,6 @@ class Sidebar(Gtk.Widget):
         self._stock_properties_dialog: StockPropertiesDialog | None = None
         self._workflow_settings_dialog: WorkflowSettingsDialog | None = None
         self._workflow_settings_workflow: Workflow | None = None
-        self._selected_ops_target: (
-            tuple[Workflow, Step | None, DocItem] | None
-        ) = None
         self._paned: Gtk.Paned | None = None
         self._paned_position_handler = 0
         self._paned_max_position_handler = 0
@@ -332,11 +329,6 @@ class Sidebar(Gtk.Widget):
 
     def set_selected_items(self, items: list[DocItem]):
         """Highlights the given items in the tree."""
-        selected_uids = {item.uid for item in items}
-        if self._selected_ops_target is not None and selected_uids != {
-            self._selected_ops_target[2].uid
-        }:
-            self._selected_ops_target = None
         self.tree.set_selected_items(items)
 
     def select_item(self, item: DocItem):
@@ -366,12 +358,6 @@ class Sidebar(Gtk.Widget):
             item = self._doc.find_descendant_by_uid(spec.uid)
             if item is not None:
                 items.append(item)
-        self._selected_ops_target = None
-        if len(specs) == 1 and specs[0].kind == "target":
-            # Resolve through the selected spec, not by uid: the same
-            # target is listed under every step that targets it, and
-            # a uid lookup would return whichever row comes first.
-            self._selected_ops_target = self.tree.target_assignment(specs[0])
         self.item_selected.send(self, items=items)
 
     def _on_item_hovered(self, sender, item):
@@ -549,36 +535,44 @@ class Sidebar(Gtk.Widget):
             self.editor.step.set_step_targets(target, uids)
 
     def _on_target_delete_requested(self, sender, target: DocItem):
-        self._selected_ops_target = None
         self.editor.edit.remove_items([target])
         self.set_selected_items([])
         self.item_selected.send(self, items=[])
 
-    def remove_selected_target_assignment(self) -> bool:
-        """Removes the selected operation target from its assignment.
+    def _target_removal_updates(
+        self, assignments: list[tuple[Workflow, Step, DocItem]]
+    ) -> list[tuple[Step, list[str]]]:
+        removed_by_step: dict[str, set[str]] = {}
+        steps: dict[str, Step] = {}
+        for _workflow, step, target in assignments:
+            steps[step.uid] = step
+            removed_by_step.setdefault(step.uid, set()).add(target.uid)
+        updates: list[tuple[Step, list[str]]] = []
+        for step_uid, removed in removed_by_step.items():
+            step = steps[step_uid]
+            uids = [uid for uid in step.target_uids if uid not in removed]
+            if uids != step.target_uids:
+                updates.append((step, uids))
+        return updates
 
-        Returns True when the selection represented an assignment and
-        was handled; returns False for ordinary item selections.
+    def remove_selected_target_assignment(self) -> bool:
+        """Removes selected operation targets from their assignments.
+
+        Returns True when the selection represented target assignments
+        and was handled (including when nothing remained to remove);
+        returns False for ordinary or mixed item selections.
         """
-        if self._selected_ops_target is None:
+        assignments, target_only = self.tree.selected_target_assignments()
+        if not target_only:
             return False
-        workflow, step, target = self._selected_ops_target
-        if step is not None:
-            uids = [uid for uid in step.target_uids if uid != target.uid]
-            if uids == step.target_uids:
-                return False
-            self.editor.step.set_step_targets(step, uids)
-        else:
-            changed = False
-            for step in workflow.steps:
-                uids = [uid for uid in step.target_uids if uid != target.uid]
-                if uids == step.target_uids:
-                    continue
+        updates = self._target_removal_updates(assignments)
+        if not updates:
+            return True
+        with self.editor.doc.history_manager.transaction(
+            _("Remove from Step")
+        ):
+            for step, uids in updates:
                 self.editor.step.set_step_targets(step, uids)
-                changed = True
-            if not changed:
-                return False
-        self._selected_ops_target = None
         return True
 
     def _on_target_assignment_requested(
