@@ -55,10 +55,22 @@ def _check_zero_availability(panel, sensitive: bool, tooltip: str):
 
 
 @pytest.mark.ui
-def test_position_refreshes_when_connection_changes(zero_panel, monkeypatch):
+def test_position_refreshes_when_driver_connection_changes(
+    zero_panel, monkeypatch
+):
     machine = zero_panel.machine
+    controller = machine.controller
+    driver = controller.driver
     monkeypatch.setattr(
         type(machine), "is_driverless", property(lambda _: False)
+    )
+    monkeypatch.setattr(
+        controller,
+        "_scheduler",
+        lambda callback, *args, **kwargs: callback(*args, **kwargs),
+    )
+    monkeypatch.setattr(
+        "rayforge.machine.models.controller.task_mgr", MagicMock()
     )
     machine.device_state.machine_pos = (110.0, 120.0, 8.0)
     machine.set_connection_status(TransportStatus.DISCONNECTED)
@@ -69,18 +81,18 @@ def test_position_refreshes_when_connection_changes(zero_panel, monkeypatch):
             "Offline - Position Unknown"
         )
 
-        machine.set_connection_status(TransportStatus.CONNECTED)
-        machine.connection_status_changed.send(
-            machine, status=TransportStatus.CONNECTED, message=""
+        driver.connection_status_changed.send(
+            driver, status=TransportStatus.CONNECTED, message=""
         )
+        assert machine.connection_status == TransportStatus.CONNECTED
         subtitle = zero_panel.position_row.set_subtitle.call_args.args[0]
         assert "X: 110.00" in subtitle
         assert "Y: 120.00" in subtitle
 
-        machine.set_connection_status(TransportStatus.DISCONNECTED)
-        machine.connection_status_changed.send(
-            machine, status=TransportStatus.DISCONNECTED, message=""
+        driver.connection_status_changed.send(
+            driver, status=TransportStatus.DISCONNECTED, message=""
         )
+        assert machine.connection_status == TransportStatus.DISCONNECTED
         zero_panel.position_row.set_subtitle.assert_called_with(
             "Offline - Position Unknown"
         )
