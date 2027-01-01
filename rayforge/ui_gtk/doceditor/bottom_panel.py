@@ -619,6 +619,9 @@ class BottomPanel(Gtk.Box):
         if self.machine:
             self.machine.wcs_updated.connect(self._on_wcs_updated)
             self.machine.state_changed.connect(self._on_machine_state_changed)
+            self.machine.connection_status_changed.connect(
+                self._on_machine_connection_status_changed
+            )
             self.machine.changed.connect(self._on_wcs_updated)
             self.machine.pointer_alignment_changed.connect(
                 self._on_pointer_alignment_changed
@@ -629,6 +632,9 @@ class BottomPanel(Gtk.Box):
             self.machine.wcs_updated.disconnect(self._on_wcs_updated)
             self.machine.state_changed.disconnect(
                 self._on_machine_state_changed
+            )
+            self.machine.connection_status_changed.disconnect(
+                self._on_machine_connection_status_changed
             )
             self.machine.changed.disconnect(self._on_wcs_updated)
             self.machine.pointer_alignment_changed.disconnect(
@@ -760,6 +766,11 @@ class BottomPanel(Gtk.Box):
         self._update_wcs_ui()
         self.console.on_machine_state_changed(machine, state)
 
+    def _on_machine_connection_status_changed(
+        self, machine, status, message=None
+    ):
+        self._update_wcs_ui()
+
     def _on_wcs_factory_setup(self, factory, list_item):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
         name_label = Gtk.Label(xalign=0)
@@ -816,6 +827,7 @@ class BottomPanel(Gtk.Box):
         button.handler_unblock(self._pointer_alignment_handler_id)
 
     def _on_destroy(self, *args):
+        self._disconnect_machine_signals()
         get_context().config.changed.disconnect(self._config_handler_id)
         bottom_panel_registry.changed.disconnect(
             self._panel_registry_handler_id
