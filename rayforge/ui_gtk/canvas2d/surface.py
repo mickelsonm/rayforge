@@ -106,6 +106,7 @@ class WorkSurface(WorldSurface):
         # During pan/zoom/drag, ops drawing and pipeline context updates
         # are suppressed. They are restored after ~200ms of idle time.
         self._ops_suppressed: bool = False
+        self._covered_uids: dict[str, set[str]] | None = None
         self._ops_restore_timer_id: int | None = None
 
         self._nogo_zone_elements: dict[str, NogoZoneElement] = {}
@@ -916,7 +917,11 @@ class WorkSurface(WorldSurface):
             origin_offset_mm=origin_offset_mm,
         )
 
-        Canvas.do_snapshot(self, snapshot)
+        self._covered_uids = {}
+        try:
+            Canvas.do_snapshot(self, snapshot)
+        finally:
+            self._covered_uids = None
 
     def _rebuild_view_transform(self) -> bool:
         """
@@ -1102,12 +1107,27 @@ class WorkSurface(WorldSurface):
             )
         }
         for workflow in doc.workflows:
-            if not any(workflow.covers_workpiece(uid) for uid in uids):
+            if uids.isdisjoint(self._covered_by(workflow)):
                 continue
             color = self._color_of(workflow)
             if color is not None:
                 return hex_to_rgba(color)
         return None
+
+    def _covered_by(self, workflow) -> set[str]:
+        """The uids of the parts *workflow* runs.
+
+        Expanding a workflow's targets walks the document, and a redraw
+        asks once per selected element, so the answer is kept for the
+        duration of a redraw.
+        """
+        cache = self._covered_uids
+        covered = None if cache is None else cache.get(workflow.uid)
+        if covered is None:
+            covered = {wp.uid for wp in workflow.workpieces}
+            if cache is not None:
+                cache[workflow.uid] = covered
+        return covered
 
     @staticmethod
     def _color_of(workflow) -> str | None:

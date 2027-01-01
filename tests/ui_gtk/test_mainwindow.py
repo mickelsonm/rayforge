@@ -834,6 +834,58 @@ def test_saved_sidebar_width_applies_before_map_handlers(
 
 
 @pytest.mark.ui
+def test_task_change_bursts_refresh_once_per_idle(app_and_window, mocker):
+    _app, win = app_and_window
+    # Start from an idle state, whatever startup tasks left behind.
+    win._task_refresh_queued = False
+    win._latest_tasks = []
+    queued = []
+    mocker.patch.object(
+        mainwindow_module, "idle_add", side_effect=queued.append
+    )
+    refresh = mocker.patch.object(win, "_update_actions_and_ui")
+    status = mocker.patch.object(win, "_update_status_message")
+
+    # A burst within one main loop iteration asks for one refresh only.
+    win.on_running_tasks_changed(None, ["first"], 0.0)
+    for _ in range(50):
+        win.on_running_tasks_changed(None, ["intermediate"], 0.0)
+    win.on_running_tasks_changed(None, ["latest"], 0.0)
+    assert len(queued) == 1
+    assert refresh.call_count == 0
+    assert status.call_count == 0
+
+    # The queued refresh applies the latest list, not the first one.
+    queued[0]()
+    assert refresh.call_count == 1
+    status.assert_called_once_with(["latest"])
+
+    # A change during the refresh queues the next one.
+    win.on_running_tasks_changed(None, [], 1.0)
+    assert len(queued) == 2
+    queued[1]()
+    assert status.call_count == 2
+    status.assert_called_with([])
+    assert refresh.call_count == 2
+
+
+@pytest.mark.ui
+def test_a_refresh_queued_before_teardown_touches_nothing(
+    app_and_window, mocker
+):
+    _app, win = app_and_window
+    refresh = mocker.patch.object(win, "_update_actions_and_ui")
+    status = mocker.patch.object(win, "_update_status_message")
+
+    win.on_running_tasks_changed(None, ["during startup"], 0.0)
+    win._disconnect_external_signals()
+    win._apply_task_state()
+
+    refresh.assert_not_called()
+    status.assert_not_called()
+
+
+@pytest.mark.ui
 def test_sidebar_is_not_clipped_when_there_is_room(app_and_window_factory):
     _app, win = app_and_window_factory(sidebar_width=100)
     adjustment = win.sidebar.tree.tree_widget.get_hadjustment()
