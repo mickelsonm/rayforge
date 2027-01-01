@@ -834,6 +834,24 @@ def test_saved_sidebar_width_applies_before_map_handlers(
 
 
 @pytest.mark.ui
+def test_sidebar_is_not_clipped_when_there_is_room(app_and_window_factory):
+    _app, win = app_and_window_factory(sidebar_width=100)
+    adjustment = win.sidebar.tree.tree_widget.get_hadjustment()
+    # The bottom panel's width varies by platform and can leave no room.
+    win.bottom_panel.set_visible(False)
+    process_events_for_duration(0.2)
+
+    def assert_fully_visible():
+        assert win.sidebar.get_width() == win.content_paned.get_position()
+        assert adjustment.get_upper() <= adjustment.get_page_size()
+
+    assert_fully_visible()
+    win.content_paned.set_position(50)
+    process_events_for_duration(0.2)
+    assert_fully_visible()
+
+
+@pytest.mark.ui
 def test_part_visibility_hides_only_the_base_image(app_and_window):
     _app, win = app_and_window
     wp = WorkPiece("Hidden part")

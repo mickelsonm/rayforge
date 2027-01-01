@@ -3,7 +3,7 @@
 from gettext import gettext as _
 
 from blinker import Signal
-from gi.repository import GLib, Gtk
+from gi.repository import GLib, Gtk, Pango
 
 from ...core.color import pick_contrasting_colors
 from ...ui_gtk.icons import get_icon
@@ -31,6 +31,8 @@ class WorkflowBar(Gtk.Box):
 
         title = Gtk.Label(label=_("Workflow"), xalign=0)
         title.add_css_class("rf-pill-title")
+        # Lets the bar fit the narrowest sidebar.
+        title.set_ellipsize(Pango.EllipsizeMode.END)
         self.append(title)
 
         self._colors_box = Gtk.Box(

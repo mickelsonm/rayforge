@@ -41,7 +41,7 @@ class Sidebar(Gtk.Widget):
     selection is reported as a list of items via :attr:`item_selected`.
     """
 
-    _MIN_WIDTH = 160
+    _MIN_WIDTH = 170
     _NATURAL_WIDTH = 240
 
     def __init__(self, editor: DocEditor):
@@ -183,6 +183,12 @@ class Sidebar(Gtk.Widget):
         if position <= 0:
             return
         max_position = paned.get_property("max-position")
+        # The paned may shrink the sidebar to keep narrow windows usable,
+        # but must not clip it while there is room.
+        min_position = min(self._MIN_WIDTH, max_position)
+        if position < min_position:
+            paned.set_position(min_position)
+            return
         if max_position is not None and position >= max_position:
             return
         self._desired_width = position
@@ -190,11 +196,10 @@ class Sidebar(Gtk.Widget):
     def _on_paned_max_position_changed(self, paned, _pspec):
         if not self.get_visible():
             return
-        wanted = self._desired_width
+        wanted = max(self._desired_width, self._MIN_WIDTH)
         max_position = paned.get_property("max-position")
         if (
-            wanted > 0
-            and max_position is not None
+            max_position is not None
             and max_position > 0
             and paned.get_position() < min(wanted, max_position)
         ):
