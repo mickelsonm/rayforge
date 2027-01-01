@@ -140,11 +140,12 @@ def test_render_workpiece_view_empty_ops():
     [
         (5.0, 15.0, (4.75, 5.0, 0.5, 10.0)),
         (15.0, 5.0, (5.0, 4.75, 10.0, 0.5)),
+        (5.0, 5.0, (4.75, 4.75, 0.5, 0.5)),
     ],
-    ids=["vertical", "horizontal"],
+    ids=["vertical", "horizontal", "point"],
 )
-def test_render_workpiece_view_straight_line(x, y, expected_bbox):
-    """A line without width or height is still drawn."""
+def test_render_workpiece_view_without_extent(x, y, expected_bbox):
+    """A toolpath without width or height is still drawn."""
     ops = Ops()
     ops.set_power(1.0)
     ops.move_to(5.0, 5.0, 0.0)

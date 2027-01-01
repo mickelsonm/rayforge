@@ -97,7 +97,7 @@ def _get_content_bbox(
 def _ensure_min_size(bbox: Rect, ppm: tuple[float, float]) -> Rect:
     """Widen a ``(x, y, w, h)`` bbox to at least one pixel per axis.
 
-    A straight horizontal or vertical line has no extent on one axis,
+    A straight line or a single point can have no extent on an axis,
     but still needs an area to be drawn into.
     """
     x, y, w, h = bbox
@@ -218,7 +218,7 @@ def render_workpiece_view_in_process(
         there is no content to render.
     """
     bbox = _get_content_bbox(artifact, render_context.show_travel_moves)
-    if not bbox or max(bbox[2], bbox[3]) <= 1e-9:
+    if not bbox:
         return None
     bbox = _ensure_min_size(bbox, render_context.pixels_per_mm)
 
