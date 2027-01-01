@@ -70,7 +70,7 @@ def _get_content_bbox(
 ) -> Rect | None:
     """Calculate the union bounding box of all visual content."""
     rect = artifact.ops.rect(include_travel=show_travel)
-    has_content = rect != (0.0, 0.0, 0.0, 0.0)
+    has_content = artifact.ops.count_cutting() > 0 or any(rect)
 
     if has_content:
         v_x1, v_y1, v_x2, v_y2 = rect
@@ -92,6 +92,21 @@ def _get_content_bbox(
         return None
 
     return (v_x1, v_y1, v_x2 - v_x1, v_y2 - v_y1)
+
+
+def _ensure_min_size(bbox: Rect, ppm: tuple[float, float]) -> Rect:
+    """Widen a ``(x, y, w, h)`` bbox to at least one pixel per axis.
+
+    A straight line or a single point can have no extent on an axis,
+    but still needs an area to be drawn into.
+    """
+    x, y, w, h = bbox
+    min_w, min_h = 1 / ppm[0], 1 / ppm[1]
+    if w < min_w:
+        x, w = x - (min_w - w) / 2, min_w
+    if h < min_h:
+        y, h = y - (min_h - h) / 2, min_h
+    return (x, y, w, h)
 
 
 def calculate_render_dimensions(
@@ -203,8 +218,9 @@ def render_workpiece_view_in_process(
         there is no content to render.
     """
     bbox = _get_content_bbox(artifact, render_context.show_travel_moves)
-    if not bbox or bbox[2] <= 1e-9 or bbox[3] <= 1e-9:
+    if not bbox:
         return None
+    bbox = _ensure_min_size(bbox, render_context.pixels_per_mm)
 
     color_set = resolve_color_set(
         render_context, laser_uid, workflow_uid, step_uid
