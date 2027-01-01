@@ -18,7 +18,9 @@ class TargetNode(NodeRow):
         target = host.find_item(self.spec.uid)
         if step is None or target is None:
             return []
-        remaining = [uid for uid in step.target_uids if uid != target.uid]
+        selected = host.selected_target_uids(step.uid)
+        removed = selected if target.uid in selected else {target.uid}
+        remaining = [uid for uid in step.target_uids if uid not in removed]
         return [
             (_("Rename"), self.start_rename),
             (

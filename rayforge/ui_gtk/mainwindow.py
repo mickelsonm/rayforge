@@ -226,9 +226,10 @@ class MainWindow(Adw.ApplicationWindow):
 
         geometry = get_monitor_geometry()
         if geometry:
-            self.set_default_size(
-                int(geometry.width * 0.8), int(geometry.height * 0.8)
-            )
+            # Narrower than about 1280, the bottom panel leaves too little
+            # room for the sidebar, so use that much if the screen has it.
+            width = max(int(geometry.width * 0.8), min(1280, geometry.width))
+            self.set_default_size(width, int(geometry.height * 0.8))
         else:
             self.set_default_size(1100, 800)
 
