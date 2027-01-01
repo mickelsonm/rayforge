@@ -629,6 +629,28 @@ def test_saved_sidebar_width_applies_before_map_handlers(
 
 
 @pytest.mark.ui
+def test_task_bursts_refresh_actions_at_a_limited_rate(app_and_window, mocker):
+    _app, win = app_and_window
+    # Start from an idle limiter, whatever startup tasks left behind.
+    if win._task_refresh_id:
+        GLib.source_remove(win._task_refresh_id)
+        win._task_refresh_id = 0
+    win._task_refresh_pending = False
+    refresh = mocker.patch.object(win, "_update_actions_and_ui")
+
+    # The timer is stepped by hand, so no main loop timing is involved.
+    for _ in range(50):
+        win.on_running_tasks_changed(None, [], 0.0)
+    assert refresh.call_count == 1
+
+    # One more refresh covers the changes that arrived during the pause.
+    assert win._on_task_refresh() == GLib.SOURCE_CONTINUE
+    assert refresh.call_count == 2
+    assert win._on_task_refresh() == GLib.SOURCE_REMOVE
+    assert refresh.call_count == 2
+
+
+@pytest.mark.ui
 def test_part_visibility_hides_only_the_base_image(app_and_window):
     _app, win = app_and_window
     wp = WorkPiece("Hidden part")

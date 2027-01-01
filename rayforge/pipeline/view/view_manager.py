@@ -428,25 +428,12 @@ class ViewManager:
             old_handle, wp_handle
         )
 
-        logger.debug(
-            f"on_workpiece_artifact_ready: composite_id={composite_id}, "
-            f"old_handle={old_handle.key if old_handle else None}, "
-            f"new_handle={wp_handle.key}, "
-            f"same_artifact={same_artifact}"
-        )
-
         if not same_artifact:
             if old_handle is not None:
-                logger.debug(
-                    f"Releasing old source artifact handle for {composite_id}"
-                )
                 self._store.release(old_handle)
 
             self._source_artifact_handles[composite_id] = wp_handle
             self._store.retain(wp_handle)
-            logger.debug(
-                f"Retained new source artifact handle for {composite_id}"
-            )
 
             self.request_view_render(workpiece.uid, step_uid=step.uid)
 
