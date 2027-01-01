@@ -541,6 +541,104 @@ def test_delete_on_selected_targets_across_steps_and_mixed(app_and_window):
 
 
 @pytest.mark.ui
+def test_menu_remove_undo_then_delete_keeps_parts(app_and_window):
+    _app, win = app_and_window
+    doc, _wf, step, (a, b, c), tree = _setup_step_with_parts(
+        win, ("A", "B", "C")
+    )
+    tree.on_row_activated(_target_row_for(tree, step, a).spec)
+    tree.on_row_activated(_target_row_for(tree, step, b).spec, toggle=True)
+    _invoke_remove_from_step(_target_row_for(tree, step, b))
+    assert step.target_uids == [c.uid]
+
+    win.doc_editor.history_manager.undo()
+    process_events_for_duration(0.2)
+    assert step.target_uids == [a.uid, b.uid, c.uid]
+
+    # Do not re-click: Delete must still resolve the target rows.
+    win.on_elements_deleted(win.surface, win.surface.get_selected_elements())
+    assert all(part in doc.content_items for part in (a, b, c))
+    assert step.target_uids == [c.uid]
+    assert win.doc_editor.history_manager.undo_stack[-1].name == (
+        "Remove from Step"
+    )
+
+    # A repeated Delete while those target keys remain selected is a no-op.
+    win.on_elements_deleted(win.surface, win.surface.get_selected_elements())
+    assert all(part in doc.content_items for part in (a, b, c))
+    assert step.target_uids == [c.uid]
+
+
+@pytest.mark.ui
+def test_delete_key_undo_then_delete_keeps_parts(app_and_window):
+    _app, win = app_and_window
+    doc, _wf, step, (a, b, c), tree = _setup_step_with_parts(
+        win, ("A", "B", "C")
+    )
+    tree.on_row_activated(_target_row_for(tree, step, a).spec)
+    tree.on_row_activated(_target_row_for(tree, step, b).spec, toggle=True)
+    win.on_elements_deleted(win.surface, win.surface.get_selected_elements())
+    assert all(part in doc.content_items for part in (a, b, c))
+    assert step.target_uids == [c.uid]
+    assert win.doc_editor.history_manager.undo_stack[-1].name == (
+        "Remove from Step"
+    )
+
+    win.doc_editor.history_manager.undo()
+    process_events_for_duration(0.2)
+    assert step.target_uids == [a.uid, b.uid, c.uid]
+
+    win.on_elements_deleted(win.surface, win.surface.get_selected_elements())
+    assert all(part in doc.content_items for part in (a, b, c))
+    assert step.target_uids == [c.uid]
+
+
+@pytest.mark.ui
+def test_same_part_under_two_steps_shift_select_removes_both(app_and_window):
+    _app, win = app_and_window
+    doc, workflow, first, (a,), tree = _setup_step_with_parts(win, ("A",))
+    second = Step(typelabel="Contour", name="Second")
+    second.set_target_uids([a.uid])
+    workflow.add_step(second)
+    tree.expand(second.uid)
+    process_events_for_duration(0.3)
+
+    tree.on_row_activated(_target_row_for(tree, first, a).spec)
+    tree.on_row_activated(_target_row_for(tree, second, a).spec, extend=True)
+    assert tree.selected_target_uids(first.uid) == {a.uid}
+    assert tree.selected_target_uids(second.uid) == {a.uid}
+
+    win.on_elements_deleted(win.surface, win.surface.get_selected_elements())
+    assert a in doc.content_items
+    assert first.target_uids == [] and second.target_uids == []
+
+    win.doc_editor.history_manager.undo()
+    assert first.target_uids == [a.uid] and second.target_uids == [a.uid]
+
+
+@pytest.mark.ui
+def test_remove_from_step_menu_with_cross_step_selection(app_and_window):
+    _app, win = app_and_window
+    doc, workflow, first, (a, b), tree = _setup_step_with_parts(
+        win, ("A", "B")
+    )
+    second = Step(typelabel="Contour", name="Second")
+    first.set_target_uids([a.uid])
+    second.set_target_uids([b.uid])
+    workflow.add_step(second)
+    tree.expand(second.uid)
+    process_events_for_duration(0.3)
+
+    tree.on_row_activated(_target_row_for(tree, first, a).spec)
+    tree.on_row_activated(_target_row_for(tree, second, b).spec, toggle=True)
+    _invoke_remove_from_step(_target_row_for(tree, first, a))
+
+    assert a in doc.content_items and b in doc.content_items
+    assert first.target_uids == []
+    assert second.target_uids == [b.uid]
+
+
+@pytest.mark.ui
 def test_part_delete_request_removes_the_part(app_and_window):
     _app, win = app_and_window
     doc = win.doc_editor.doc

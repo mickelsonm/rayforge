@@ -30,7 +30,9 @@ from .node import NodeRow, show_row_menu
 from .nodes import build_rows, node_registry
 from .specs import (
     NodeSpec,
+    RowKey,
     fold_key,
+    target_row_parts,
 )
 from .specs import (
     is_expanded as spec_is_expanded,
@@ -82,8 +84,8 @@ class DocumentTree(Gtk.Box):
         #: here follows the default its row kind declares.
         self._expanded: dict[str, bool] = {}
         self._selected: set[str] = set()
-        self._selected_keys: dict[str, tuple[str, str, str | None]] = {}
-        self._anchor: tuple[str, str, str | None] | None = None
+        self._selected_keys: set[RowKey] = set()
+        self._anchor: RowKey | None = None
         self._tree = TreeWidget()
         self._drag = DragController(self)
         self._drag.install_target(self._tree)
@@ -216,11 +218,37 @@ class DocumentTree(Gtk.Box):
 
     def selected_target_uids(self, step_uid: str) -> set[str]:
         """The uids of targets currently selected under *step_uid*."""
-        return {
-            uid
-            for uid in self._selected
-            if self._selected_keys.get(uid) == ("target", uid, step_uid)
-        }
+        uids: set[str] = set()
+        for key in self._selected_keys:
+            parts = target_row_parts(key)
+            if parts is not None and parts[1] == step_uid:
+                uids.add(parts[0])
+        return uids
+
+    def selected_target_assignments(
+        self,
+    ) -> tuple[list[tuple[Workflow, Step, DocItem]], bool]:
+        """Resolves the current selection to target assignments on demand.
+
+        Returns ``(assignments, target_only)`` where ``target_only`` is
+        True when every selected row is a target row. Callers use that
+        flag so a target selection never falls back to document deletion
+        even when no removable assignment remains (for example after
+        deleting a target or moving it to another step).
+        """
+        if not self._selected_keys or self._selected != {
+            key[1] for key in self._selected_keys
+        }:
+            return [], False
+        assignments: list[tuple[Workflow, Step, DocItem]] = []
+        for key in self._selected_keys:
+            parts = target_row_parts(key)
+            if parts is None:
+                return [], False
+            assignment = self._target_assignment(parts[0], parts[1])
+            if assignment is not None:
+                assignments.append(assignment)
+        return assignments, True
 
     # ── Refresh ───────────────────────────────────────────────────
 
@@ -312,7 +340,7 @@ class DocumentTree(Gtk.Box):
         self._selected_keys.clear()
         self._apply_selection()
 
-    def _anchor_key(self, uid: str) -> tuple[str, str, str | None] | None:
+    def _anchor_key(self, uid: str) -> RowKey | None:
         """The row key a Shift-click should extend from for *uid*.
 
         The canvas selects items rather than rows, so the anchor is
@@ -360,15 +388,17 @@ class DocumentTree(Gtk.Box):
     def _selected_specs(
         self, clicked: NodeSpec | None = None
     ) -> list[NodeSpec]:
-        """The specs of the selected rows, in the order they are shown.
+        """The specs representing the selected items, in display order.
 
-        Each uid resolves to the row that selected it, so a part row under
-        a step keeps its step assignment even when the same part is also
-        listed under Parts. ``clicked`` takes precedence over any stored
-        row for its uid.
+        Deduplicates by uid so canvas and property selection receive each
+        item once. Prefers *clicked* or a visible row whose key is in
+        ``_selected_keys`` over the first visible duplicate row.
         """
         rows = list(self._tree.rows())
-        by_key = {row.spec.key: row.spec for row in rows}
+        by_uid_selected_row: dict[str, NodeSpec] = {}
+        for row in rows:
+            if row.spec.key in self._selected_keys:
+                by_uid_selected_row.setdefault(row.spec.uid, row.spec)
         specs: list[NodeSpec] = []
         seen: set[str] = set()
         for row in rows:
@@ -379,9 +409,7 @@ class DocumentTree(Gtk.Box):
             if clicked is not None and clicked.uid == uid:
                 specs.append(clicked)
                 continue
-            key = self._selected_keys.get(uid)
-            spec = by_key.get(key) if key is not None else None
-            specs.append(spec if spec is not None else row.spec)
+            specs.append(by_uid_selected_row.get(uid, row.spec))
         return specs
 
     def on_row_activated(
@@ -407,28 +435,31 @@ class DocumentTree(Gtk.Box):
         if extend and spec.multi_selectable and self._anchor is not None:
             range_specs = self._specs_in_range(spec)
             if range_specs is not None:
-                range_keys: dict[str, tuple[str, str, str | None]] = {}
-                for item in range_specs:
-                    range_keys.setdefault(item.uid, item.key)
+                range_keys = {item.key for item in range_specs}
+                range_uids = {item.uid for item in range_specs}
                 if toggle:
-                    self._selected |= set(range_keys)
-                    for uid, key in range_keys.items():
-                        self._selected_keys.setdefault(uid, key)
+                    self._selected_keys |= range_keys
+                    self._selected |= range_uids
                 else:
-                    self._selected = set(range_keys)
                     self._selected_keys = range_keys
-                self._selected_keys[spec.uid] = spec.key
+                    self._selected = range_uids
+                self._selected_keys.add(spec.key)
+                self._selected.add(spec.uid)
                 return
         if toggle and spec.multi_selectable:
-            if spec.uid in self._selected:
+            if spec.key in self._selected_keys:
+                self._selected_keys.discard(spec.key)
+                if not any(key[1] == spec.uid for key in self._selected_keys):
+                    self._selected.discard(spec.uid)
+            elif not self._selected_keys and spec.uid in self._selected:
+                # Canvas-origin selection has no row keys yet.
                 self._selected.discard(spec.uid)
-                self._selected_keys.pop(spec.uid, None)
             else:
+                self._selected_keys.add(spec.key)
                 self._selected.add(spec.uid)
-                self._selected_keys[spec.uid] = spec.key
         else:
+            self._selected_keys = {spec.key}
             self._selected = {spec.uid}
-            self._selected_keys = {spec.uid: spec.key}
         self._anchor = spec.key if spec.multi_selectable else None
 
     def _specs_in_range(self, target: NodeSpec) -> list[NodeSpec] | None:
@@ -520,25 +551,30 @@ class DocumentTree(Gtk.Box):
                 return row
         return None
 
-    def target_assignment(
-        self, spec: NodeSpec
-    ) -> tuple[Workflow, Step | None, DocItem] | None:
-        """The workflow/step/target represented by one target row.
-
-        The spec identifies the row, including the step it hangs off.
-        A part can appear under several steps, so resolving by uid
-        alone would pick whichever row happens to be first.
-        """
+    def _target_assignment(
+        self, uid: str, step_uid: str | None
+    ) -> tuple[Workflow, Step, DocItem] | None:
         if self._doc is None:
             return None
-        step = self.find_step(spec.parent_uid or "")
-        target = self.find_item(spec.uid)
+        step = self.find_step(step_uid or "")
+        target = self.find_item(uid)
         if step is None or target is None:
             return None
         workflow = step.workflow
         if workflow is None:
             return None
         return workflow, step, target
+
+    def target_assignment(
+        self, spec: NodeSpec
+    ) -> tuple[Workflow, Step, DocItem] | None:
+        """The workflow/step/target represented by one target row.
+
+        The spec identifies the row, including the step it hangs off.
+        A part can appear under several steps, so resolving by uid
+        alone would pick whichever row happens to be first.
+        """
+        return self._target_assignment(spec.uid, spec.parent_uid)
 
     # ── Public helpers ────────────────────────────────────────────
 
