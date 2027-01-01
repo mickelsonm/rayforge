@@ -173,6 +173,9 @@ Mostra a posição da cabeça do laser no sistema de coordenadas ativo:
 - Atualiza em tempo real conforme você faz jog ou executa trabalhos
 - Formato: Valores X, Y, Z em milímetros
 
+Para uma máquina com driver, a posição aparece como desconhecida enquanto ela está desconectada e a
+exibição é atualizada quando o estado da conexão muda.
+
 Com o [Modo oficina](settings.md) ativado nas configurações do aplicativo, toda a aba de controles
 muda para uma superfície de controle sensível ao toque — leituras grandes por eixo com botões de
 zero, offsets, steppers de velocidade/passo e botões superdimensionados de jog e trabalho:

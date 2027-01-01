@@ -2085,6 +2085,65 @@ class TestStringStatusEvents:
     """String status events drive adapter connection state and signals."""
 
     @pytest.mark.asyncio
+    async def test_connection_state_reaches_machine_observers(
+        self, machine, task_mgr, mocker
+    ):
+        await asyncio.to_thread(task_mgr.wait_until_settled, 2000)
+        controller = machine.controller
+        controller._disconnect_driver_signals()
+        adapter = RuidaRPAAdapter(machine.context, machine)
+        controller.driver = adapter
+        controller._connect_driver_signals()
+        machine.set_device_state(adapter.state)
+        mocker.patch.object(
+            controller,
+            "_scheduler",
+            side_effect=lambda callback, *args, **kwargs: callback(
+                *args, **kwargs
+            ),
+        )
+        observed = Mock()
+        machine.state_changed.connect(observed, weak=False)
+        try:
+            adapter._on_rpa_status("CONNECTED")
+            adapter._on_rpa_status("DISCONNECTED")
+            await asyncio.to_thread(task_mgr.wait_until_settled, 2000)
+        finally:
+            machine.state_changed.disconnect(observed)
+
+        assert [
+            event.kwargs["state"].status for event in observed.call_args_list
+        ] == [DeviceStatus.IDLE, DeviceStatus.UNKNOWN]
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "adapter_pair",
+        [DIRECT_MODE, RPC_MODE],
+        ids=["direct", "rpc"],
+        indirect=True,
+    )
+    async def test_connection_transitions_preserve_previous_states(
+        self, adapter_pair
+    ):
+        adapter, _backend = adapter_pair
+        previous = adapter.state
+        state_signal = Mock()
+        adapter.state_changed.send = state_signal
+
+        adapter._on_rpa_status("CONNECTED")
+        connected = adapter.state
+        assert previous.status == DeviceStatus.UNKNOWN
+        assert connected is not previous
+        assert connected.status == DeviceStatus.IDLE
+
+        adapter._on_rpa_status("DISCONNECTED")
+        assert connected.status == DeviceStatus.IDLE
+        assert adapter.state is not connected
+        assert adapter.state.status == DeviceStatus.UNKNOWN
+        assert state_signal.call_args_list[0].kwargs["state"] is connected
+        assert state_signal.call_args_list[1].kwargs["state"] is adapter.state
+
+    @pytest.mark.asyncio
     @pytest.mark.parametrize(
         "adapter_pair",
         [DIRECT_MODE, RPC_MODE],
@@ -2235,6 +2294,30 @@ class TestStringStatusEvents:
 
 class TestConnectFailureBackoff:
     """A failed start drives the stop-cleanup path; the adapter survives."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "adapter_pair",
+        [DIRECT_MODE, RPC_MODE],
+        ids=["direct", "rpc"],
+        indirect=True,
+    )
+    async def test_connection_failure_preserves_previous_state(
+        self, adapter_pair
+    ):
+        adapter, backend = adapter_pair
+        previous = replace(adapter.state, status=DeviceStatus.IDLE)
+        adapter.state = previous
+        state_signal = Mock()
+        adapter.state_changed.send = state_signal
+        backend.start.return_value = False
+
+        await _run_connect_cycle(adapter, lambda: backend.stop.called)
+
+        assert previous.status == DeviceStatus.IDLE
+        assert adapter.state is not previous
+        assert adapter.state.status == DeviceStatus.UNKNOWN
+        state_signal.assert_called_once_with(adapter, state=adapter.state)
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(

@@ -827,6 +827,7 @@ class BottomPanel(Gtk.Box):
         button.handler_unblock(self._pointer_alignment_handler_id)
 
     def _on_destroy(self, *args):
+        self._disconnect_machine_signals()
         get_context().config.changed.disconnect(self._config_handler_id)
         bottom_panel_registry.changed.disconnect(
             self._panel_registry_handler_id

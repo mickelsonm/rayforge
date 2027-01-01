@@ -10,6 +10,7 @@ from unittest.mock import MagicMock
 import pytest
 from gi.repository import Gtk
 
+from rayforge.machine.models.machine import Machine
 from rayforge.machine.transport.transport import TransportStatus
 
 
@@ -54,12 +55,22 @@ def _check_zero_availability(panel, sensitive: bool, tooltip: str):
 
 
 @pytest.mark.ui
-def test_position_refreshes_when_only_connection_status_changes(
+def test_position_refreshes_when_driver_connection_changes(
     zero_panel, monkeypatch
 ):
     machine = zero_panel.machine
+    controller = machine.controller
+    driver = controller.driver
     monkeypatch.setattr(
         type(machine), "is_driverless", property(lambda _: False)
+    )
+    monkeypatch.setattr(
+        controller,
+        "_scheduler",
+        lambda callback, *args, **kwargs: callback(*args, **kwargs),
+    )
+    monkeypatch.setattr(
+        "rayforge.machine.models.controller.task_mgr", MagicMock()
     )
     machine.device_state.machine_pos = (110.0, 120.0, 8.0)
     machine.set_connection_status(TransportStatus.DISCONNECTED)
@@ -70,21 +81,82 @@ def test_position_refreshes_when_only_connection_status_changes(
             "Offline - Position Unknown"
         )
 
-        machine.set_connection_status(TransportStatus.CONNECTED)
-        machine.connection_status_changed.send(
-            machine, status=TransportStatus.CONNECTED, message=""
+        driver.connection_status_changed.send(
+            driver, status=TransportStatus.CONNECTED, message=""
         )
+        assert machine.connection_status == TransportStatus.CONNECTED
         subtitle = zero_panel.position_row.set_subtitle.call_args.args[0]
         assert "X: 110.00" in subtitle
         assert "Y: 120.00" in subtitle
 
-        machine.set_connection_status(TransportStatus.DISCONNECTED)
-        machine.connection_status_changed.send(
-            machine, status=TransportStatus.DISCONNECTED, message=""
+        driver.connection_status_changed.send(
+            driver, status=TransportStatus.DISCONNECTED, message=""
         )
+        assert machine.connection_status == TransportStatus.DISCONNECTED
         zero_panel.position_row.set_subtitle.assert_called_with(
             "Offline - Position Unknown"
         )
+    finally:
+        zero_panel._disconnect_machine_signals()
+
+
+@pytest.mark.ui
+def test_connection_signal_follows_active_machine(zero_panel, lite_context):
+    old_machine = zero_panel.machine
+    new_machine = Machine(lite_context)
+    zero_panel.console = MagicMock()
+    zero_panel.shop_controls = None
+    zero_panel.shop_jog = None
+    zero_panel._sync_jog_speed = MagicMock()
+    zero_panel._update_wcs_ui = MagicMock()
+    zero_panel._connect_machine_signals()
+    try:
+        zero_panel.set_machine(new_machine)
+        zero_panel._update_wcs_ui.reset_mock()
+        old_machine.connection_status_changed.send(
+            old_machine, status=TransportStatus.CONNECTED, message=""
+        )
+        zero_panel._update_wcs_ui.assert_not_called()
+        new_machine.connection_status_changed.send(
+            new_machine, status=TransportStatus.CONNECTED, message=""
+        )
+        zero_panel._update_wcs_ui.assert_called_once()
+
+        zero_panel.set_machine(None)
+        zero_panel._update_wcs_ui.reset_mock()
+        new_machine.connection_status_changed.send(
+            new_machine, status=TransportStatus.DISCONNECTED, message=""
+        )
+        zero_panel._update_wcs_ui.assert_not_called()
+    finally:
+        zero_panel._disconnect_machine_signals()
+
+
+@pytest.mark.ui
+def test_destroy_disconnects_connection_signal(zero_panel, monkeypatch):
+    machine = zero_panel.machine
+    monkeypatch.setattr(
+        "rayforge.ui_gtk.doceditor.bottom_panel.get_context", MagicMock()
+    )
+    monkeypatch.setattr(
+        "rayforge.ui_gtk.doceditor.bottom_panel.bottom_panel_registry",
+        MagicMock(),
+    )
+    zero_panel._config_handler_id = object()
+    zero_panel._panel_registry_handler_id = object()
+    zero_panel._update_wcs_ui = MagicMock()
+    zero_panel._connect_machine_signals()
+    try:
+        machine.connection_status_changed.send(
+            machine, status=TransportStatus.CONNECTED, message=""
+        )
+        zero_panel._update_wcs_ui.assert_called_once()
+        zero_panel._update_wcs_ui.reset_mock()
+        zero_panel._on_destroy()
+        machine.connection_status_changed.send(
+            machine, status=TransportStatus.DISCONNECTED, message=""
+        )
+        zero_panel._update_wcs_ui.assert_not_called()
     finally:
         zero_panel._disconnect_machine_signals()
 
