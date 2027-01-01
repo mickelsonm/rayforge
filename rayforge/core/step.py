@@ -903,11 +903,15 @@ class Step(DocItem, VisibleMixin):
         the same parts listed individually run identical work.
         """
         doc = self.doc
-        if doc is None:
+        targets = self.target_uids
+        if doc is None or not targets:
             return []
+        # One walk resolves every target, as in Workflow.expand_targets;
+        # a walk per target is quadratic in the document size.
+        by_uid = {item.uid: item for item in doc.get_descendants()}
         workpieces: list[WorkPiece] = []
-        for uid in self.target_uids:
-            item = doc.find_descendant_by_uid(uid)
+        for uid in targets:
+            item = by_uid.get(uid)
             if isinstance(item, Group):
                 workpieces.extend(item.all_workpieces)
             elif isinstance(item, WorkPiece):
