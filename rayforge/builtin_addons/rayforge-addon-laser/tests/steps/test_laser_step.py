@@ -16,6 +16,8 @@ from raygeo.pipeline.execute import execute_stages
 from raygeo.pipeline.request import NodeRequest
 from raygeo.pipeline.stage import StageSpec
 
+from rayforge.core.recipe import Recipe
+from rayforge.core.recipe_manager import RecipeManager
 from rayforge.core.step import Step
 from rayforge.core.varset import LabeledChoiceVar
 from rayforge.machine.driver.driver import PWMParams, pwm_varset
@@ -196,6 +198,26 @@ def test_set_power_mode_accepts_enum_member():
     s = ContourStep(name="t")
     s.set_power_mode(PowerMode.CONSTANT)
     assert s.power_mode is PowerMode.CONSTANT
+
+
+@pytest.mark.parametrize("step_cls", [ContourStep, EngraveStep])
+def test_recipe_of_step_settings_is_saved(step_cls, tmp_path):
+    """A recipe made from a step is saved and still matches the step."""
+    step = step_cls(name="t")
+    step.set_power_mode("CONSTANT")
+    recipe = Recipe(
+        setting_dicts=[
+            {"name": key, "value": step.recipe_value(key, getattr(step, key))}
+            for key in step.recipe_keys()
+        ]
+    )
+
+    RecipeManager(tmp_path).save_recipe(recipe)
+
+    saved = RecipeManager(tmp_path).get_recipe_by_id(recipe.uid)
+    assert saved is not None
+    assert saved.get_applied_settings()["power_mode"] == "CONSTANT"
+    assert saved.matches_step_settings(step)
 
 
 def test_create_initial_ops_carries_power_mode():
